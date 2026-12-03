@@ -1269,9 +1269,6 @@ class Site(Document, TagHelpers):
 		):
 			return None
 
-		if not self.get("minimum_testing_days") and at_specified_time:
-			return self.schedule_update()
-
 		if destination := get_automatic_update_destination(self):
 			return self._schedule_update(destination=destination)
 

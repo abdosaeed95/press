@@ -752,61 +752,66 @@ def schedule_updates_server(server):  # noqa: C901
 
 
 def get_automatic_update_destination(site):
-	source = frappe.db.get_value("Bench", site.bench, "candidate")
-	candidates = frappe.get_all(
-		"Deploy Candidate Difference", filters={"group": site.group, "source": source}, pluck="destination"
-	)
-
 	minimum_days = cint(site.get("minimum_testing_days"))
-	destinations = frappe.get_all(
+	latest = frappe.db.get_value(
+		"Deploy Candidate",
+		{"group": site.group},
+		["name", "creation"],
+		as_dict=True,
+		order_by="creation desc, name desc",
+	)
+	if not latest or (minimum_days and (frappe.utils.now_datetime() - latest.creation).days < minimum_days):
+		return None
+
+	source = frappe.db.get_value("Bench", site.bench, "candidate", for_update=True)
+	if not frappe.db.exists(
+		"Deploy Candidate Difference", {"group": site.group, "source": source, "destination": latest.name}
+	):
+		return None
+
+	destination = frappe.db.get_value(
 		"Bench",
-		["name", "candidate"],
 		{
-			"candidate": ("in", candidates),
+			"candidate": latest.name,
 			"status": "Active",
 			"server": site.server,
 			"group": site.group,
-			"name": ("!=", site.bench),
 		},
-		limit=0 if minimum_days else 1,
-		ignore_ifnull=True,
+		["name", "candidate"],
+		as_dict=True,
 		order_by="creation desc, name desc",
 	)
+	if not destination:
+		return None
 
+	bench = frappe.get_doc("Bench", destination.name, for_update=True)
 	installed_apps = {app.app for app in site.apps}
-	source_versions = {}
+	destination_apps = {app.app: app for app in bench.apps if app.app in installed_apps}
+	if bench.status != "Active" or bench.candidate != latest.name or installed_apps - destination_apps.keys():
+		return None
+	if frappe.db.exists(
+		"Site Update",
+		{
+			"site": site.name,
+			"source_candidate": source,
+			"destination_candidate": latest.name,
+			"cause_of_failure_is_resolved": False,
+		},
+	):
+		return None
+
 	if minimum_days:
 		source_bench = frappe.get_doc("Bench", site.bench, for_update=True)
 		source_versions = {app.app: (app.release, app.hash) for app in source_bench.apps}
+		changed = [
+			app
+			for app in destination_apps.values()
+			if source_versions.get(app.app) != (app.release, app.hash)
+		]
+		if not releases_meet_testing_age(site, changed, minimum_days):
+			return None
 
-	for destination in destinations:
-		bench = frappe.get_doc("Bench", destination.name, for_update=bool(minimum_days))
-		if bench.status != "Active" or bench.candidate != destination.candidate:
-			continue
-		destination_apps = {app.app: app for app in bench.apps if app.app in installed_apps}
-		if installed_apps - destination_apps.keys():
-			continue
-		if frappe.db.exists(
-			"Site Update",
-			{
-				"site": site.name,
-				"source_candidate": source,
-				"destination_candidate": destination.candidate,
-				"cause_of_failure_is_resolved": False,
-			},
-		):
-			continue
-		if minimum_days:
-			changed = [
-				app
-				for app in destination_apps.values()
-				if source_versions.get(app.app) != (app.release, app.hash)
-			]
-			if not releases_meet_testing_age(site, changed, minimum_days):
-				continue
-		return destination
-
-	return None
+	return destination
 
 
 def releases_meet_testing_age(site, apps, minimum_days):
