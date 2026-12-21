@@ -202,6 +202,7 @@ scheduler_events = {
 		"press.press.doctype.tls_certificate.tls_certificate.notify_custom_tls_renewal",
 	],
 	"hourly": [
+		"press.press.doctype.server.server.cleanup_unused_files",
 		"press.press.doctype.site.backups.cleanup_local",
 		"press.press.doctype.agent_job.agent_job.update_job_step_status",
 		"press.press.doctype.bench.bench.archive_obsolete_benches",
@@ -266,7 +267,6 @@ scheduler_events = {
 			"press.press.doctype.physical_backup_restoration.physical_backup_restoration.process_scheduled_restorations",
 		],
 		"0 */6 * * *": [
-			"press.press.doctype.server.server.cleanup_unused_files",
 			"press.press.doctype.razorpay_payment_record.razorpay_payment_record.fetch_pending_payment_orders",
 		],
 		"30 * * * *": ["press.press.doctype.agent_job.agent_job.suspend_sites"],
