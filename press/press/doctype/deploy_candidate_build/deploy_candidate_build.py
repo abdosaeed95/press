@@ -208,6 +208,7 @@ class DeployCandidateBuild(Document):
 		docker_image_tag: DF.Data | None
 		error_key: DF.Data | None
 		group: DF.Link
+		includes_anydesk: DF.Check
 		manually_failed: DF.Check
 		no_build: DF.Check
 		no_cache: DF.Check
@@ -340,6 +341,22 @@ class DeployCandidateBuild(Document):
 			app.app_name for app in self.candidate.apps if app.app != "frappe" and app.app in excluded_apps
 		]
 
+	def _includes_anydesk(self, pmf) -> bool:
+		# A dependency declared by arbitrary app code must not opt a bench into sandbox policies.
+		for app in self.candidate.apps:
+			if app.app != "ai" or not app.source:
+				continue
+			project = pmf[app.app]["pyproject"] or {}
+			return (
+				project.get("deploy", {}).get("dependencies", {}).get("anydesk") is True
+				and frappe.db.get_value("App Source", app.source, "repository_url")
+				== "https://github.com/divic-tech/ai"
+				and bool(
+					frappe.db.exists("Release Group", {"name": self.group, "public": 0, "central_bench": 0})
+				)
+			)
+		return False
+
 	def _generate_dockerfile(self):
 		dockerfile = os.path.join(self.build_directory, "Dockerfile")
 		with open(dockerfile, "w") as f:
@@ -354,6 +371,7 @@ class DeployCandidateBuild(Document):
 
 				if d.dependency == "BENCH_VERSION" and d.version == "5.2.1":
 					dockerfile_template = "press/docker/Dockerfile_Bench_5_2_1"
+					self.includes_anydesk = False
 
 			content = frappe.render_template(
 				dockerfile_template,
@@ -362,6 +380,7 @@ class DeployCandidateBuild(Document):
 					"remove_distutils": not is_distutils_supported,
 					"requires_version_based_get_pip": requires_version_based_get_pip,
 					"is_arm_build": self.platform == "arm64",
+					"includes_anydesk": self.includes_anydesk,
 					"slim_excluded_apps": self._get_slim_excluded_apps(),
 				},
 				is_path=True,
@@ -877,6 +896,7 @@ class DeployCandidateBuild(Document):
 		have been cloned.
 		"""
 		self.candidate._update_packages(pmf)
+		self.includes_anydesk = self._includes_anydesk(pmf)
 
 		# Set props used when generating the Dockerfile
 		self.candidate._set_additional_packages()

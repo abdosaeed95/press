@@ -27,6 +27,7 @@
   "docker_image_tag",
   "docker_image",
   "runtime_image_digest",
+  "includes_anydesk",
   "times_section",
   "build_start",
   "build_duration",
@@ -263,6 +264,14 @@
    "read_only": 1
   },
   {
+   "fieldname": "includes_anydesk",
+   "fieldtype": "Check",
+   "default": "0",
+   "hidden": 1,
+   "label": "AnyDesk",
+   "read_only": 1
+  },
+  {
    "fieldname": "runtime_image_digest",
    "fieldtype": "Data",
    "hidden": 1,
@@ -314,7 +323,7 @@
    "link_fieldname": "build"
   }
  ],
- "modified": "2025-06-18 15:04:51.144067",
+ "modified": "2026-12-25 12:50:00.000000",
  "modified_by": "Administrator",
  "module": "Press",
  "name": "Deploy Candidate Build",

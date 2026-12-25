@@ -7,7 +7,7 @@ import json
 from collections import OrderedDict
 from functools import cached_property
 from itertools import groupby
-from typing import TYPE_CHECKING, Generator, Iterable, Literal
+from typing import TYPE_CHECKING, Literal
 
 import frappe
 import pytz
@@ -37,6 +37,8 @@ MAX_BACKGROUND_WORKERS = 8
 MIN_BACKGROUND_WORKERS = 1
 
 if TYPE_CHECKING:
+	from collections.abc import Generator, Iterable
+
 	from press.press.doctype.agent_job.agent_job import AgentJob
 	from press.press.doctype.app_source.app_source import AppSource
 	from press.press.doctype.bench_update.bench_update import BenchUpdate
@@ -212,9 +214,34 @@ class Bench(Document):
 		self.config = json.dumps(config, indent=4)
 
 	def update_bench_config_with_rg_config(self, bench_config: dict):
-		release_group_bench_config = frappe.db.get_value("Release Group", self.group, "bench_config")
-		if release_group_bench_config:
-			bench_config.update(json.loads(release_group_bench_config))
+		group = frappe.db.get_value(
+			"Release Group", self.group, ["bench_config", "public", "central_bench"], as_dict=True
+		)
+		if group and group.bench_config:
+			bench_config.update(json.loads(group.bench_config))
+
+		# Preserve explicit operator settings. Agent verifies the policy before replacing a container.
+		if (
+			group
+			and not group.public
+			and not group.central_bench
+			and self.build
+			and "cli_sandbox" not in bench_config
+			and bench_config.get("single_container") is True
+			and bench_config.get("docker_image")
+			and frappe.db.get_value(
+				"Deploy Candidate Build",
+				{
+					"name": self.build,
+					"deploy_candidate": self.candidate,
+					"group": self.group,
+					"status": "Success",
+					"docker_image": bench_config["docker_image"],
+				},
+				"includes_anydesk",
+			)
+		):
+			bench_config["cli_sandbox"] = True
 
 		self.bench_config = json.dumps(bench_config, indent=4)
 
@@ -1360,7 +1387,7 @@ def sort_supervisor_processes(processes: "list[SupervisorProcess]"):
 		sorted_process_groups.extend(group_grouped.values())
 		del status_grouped[status]
 
-	# Incase not all statuses have been accounted for
+	# In case not all statuses have been accounted for
 	for group_grouped in status_grouped.values():
 		sorted_process_groups.extend(group_grouped.values())
 

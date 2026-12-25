@@ -169,6 +169,24 @@ RUN  --mount=type=cache,target=/var/cache/apt {{ p.after_install }} \
 {% endfor %}
 
 
+{% if includes_anydesk %}
+# Install only the outgoing client. Never start the vendor service in the bench.
+{% if is_arm_build %}
+{% set arch = "arm64" %}
+{% set checksum = "f4da03e30e7f439b7358fcea0e2c27288709fdc0b6d57849f21db0cc11f3abd5" %}
+{% else %}
+{% set arch = "amd64" %}
+{% set checksum = "133defb9d4902f3659025e9fa3d5847a663988a2c2faacbfe18b6b3fb188a737" %}
+{% endif %}
+RUN test "$(dpkg --print-architecture)" = "{{ arch }}" \
+  && curl -fsS --retry 3 --max-time 180 https://deb.anydesk.com/pool/main/a/anydesk/anydesk_8.1.1_{{ arch }}.deb -o /tmp/anydesk.deb \
+  && echo "{{ checksum }}  /tmp/anydesk.deb" | sha256sum --check - \
+  && dpkg-deb --extract /tmp/anydesk.deb /tmp/anydesk \
+  && install -m 0755 /tmp/anydesk/usr/bin/anydesk /usr/local/bin/anydesk \
+  && rm -rf /tmp/anydesk /tmp/anydesk.deb \
+  `#stage-pre-AnyDesk`
+{% endif %}
+
 # symlink mysqldump to mariadb-dump
 RUN test -f /usr/bin/mariadb-dump || ln -s /usr/bin/mysqldump /usr/bin/mariadb-dump
 
