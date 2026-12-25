@@ -5,6 +5,7 @@
 import json
 import typing
 import unittest
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 import frappe
@@ -28,7 +29,7 @@ if typing.TYPE_CHECKING:
 	from press.press.doctype.deploy_candidate.deploy_candidate import DeployCandidate
 
 
-@patch("press.press.doctype.deploy_candidate.deploy_candidate.frappe.db.commit")
+@patch("press.press.doctype.deploy_candidate.deploy_candidate.frappe.db.commit", new=Mock())
 @patch.object(AgentJob, "enqueue_http_request", new=Mock())
 class TestDeployCandidateBuild(unittest.TestCase):
 	def setUp(self):
@@ -36,15 +37,62 @@ class TestDeployCandidateBuild(unittest.TestCase):
 		self.user: str = self.team.user
 		app = create_test_app()
 		self.create_build_servers()
-		group = create_test_release_group([app], self.user)
+		group = create_test_release_group(
+			[app], self.user, servers=[self.x86_build_server.name, self.arm_build_server.name]
+		)
 		group.db_set("team", self.team.name)
 		frappe.set_user(self.user)
 		self.deploy_candidate = create_test_deploy_candidate(group)
 		self.deploy_candidate_build = create_test_deploy_candidate_build(self.deploy_candidate)
+		self.deploy_candidate_build.run_build = False
 
 	def tearDown(self):
 		frappe.db.rollback()
 		frappe.set_user("Administrator")
+
+	def test_anydesk_requires_private_group_and_declared_source(self):
+		build = self.deploy_candidate_build
+		app = build.candidate.apps[0]
+		app.app = "ai"
+		project = {"ai": {"pyproject": {"deploy": {"dependencies": {"anydesk": True}}}}}
+		self.assertFalse(build._includes_anydesk(project))
+		frappe.db.set_value("App Source", app.source, "repository_url", "https://github.com/divic-tech/ai")
+		self.assertFalse(build._includes_anydesk({"ai": {"pyproject": {}}}))
+		self.assertTrue(build._includes_anydesk(project))
+		frappe.db.set_value("Release Group", build.group, "public", 1)
+		self.assertFalse(build._includes_anydesk(project))
+
+	def test_anydesk_worker_image(self):
+		build = self.deploy_candidate_build
+		build.candidate._set_additional_packages()
+		build.candidate._set_container_mounts()
+		with TemporaryDirectory() as build.build_directory:
+			self.assertNotIn("deb.anydesk.com", build._generate_dockerfile())
+			build.includes_anydesk = True
+			for platform, arch in (("x86_64", "amd64"), ("arm64", "arm64")):
+				build.platform = platform
+				content = build._generate_dockerfile()
+				self.assertIn(f"_{arch}.deb", content)
+				self.assertIn("sha256sum --check", content)
+				self.assertIn("/usr/local/bin/anydesk", content)
+
+	def test_sandbox_requires_matching_image_and_respects_policy(self):
+		build = self.deploy_candidate_build
+		build.includes_anydesk = True
+		build.docker_image = "registry.test/bench:1"
+		build.status = "Success"
+		build.insert()
+		bench = frappe.new_doc("Bench")
+		bench.group, bench.candidate, bench.build = build.group, build.deploy_candidate, build.name
+		config = {"docker_image": build.docker_image, "single_container": True}
+		bench.update_bench_config_with_rg_config(dict(config))
+		self.assertIs(json.loads(bench.bench_config)["cli_sandbox"], True)
+		for override in ({"docker_image": "other"}, {"single_container": False}):
+			bench.update_bench_config_with_rg_config(config | override)
+			self.assertNotIn("cli_sandbox", json.loads(bench.bench_config))
+		frappe.db.set_value("Release Group", build.group, "bench_config", '{"cli_sandbox": false}')
+		bench.update_bench_config_with_rg_config(config)
+		self.assertIs(json.loads(bench.bench_config)["cli_sandbox"], False)
 
 	def create_build_servers(self):
 		self.x86_build_server = create_test_server(platform="x86_64", use_for_build=True)
@@ -127,17 +175,10 @@ class TestDeployCandidateBuild(unittest.TestCase):
 		self.assertEqual(build.runtime_image_digest, "sha256:runtime")
 
 	@patch("press.press.doctype.deploy_candidate.deploy_candidate.frappe.enqueue_doc", new=Mock())
-	@patch("press.press.doctype.deploy_candidate.deploy_candidate.frappe.db.commit", new=Mock())
 	@patch.object(DeployCandidateBuild, "_process_run_build", new=Mock())
 	@patch.object(Bench, "after_insert", new=Mock())
-	def test_correct_build_flow(self, mock_enqueue):
-		app = create_test_app()
-
-		group = create_test_release_group(
-			[app], servers=[self.x86_build_server.name, self.arm_build_server.name]
-		)
-
-		dc: DeployCandidate = group.create_deploy_candidate()
+	def test_correct_build_flow(self):
+		dc: DeployCandidate = self.deploy_candidate
 		deploy_candidate_build_name = dc.build().get("message")
 
 		deploy_candidate_build: DeployCandidateBuild = frappe.get_doc(
@@ -181,17 +222,10 @@ class TestDeployCandidateBuild(unittest.TestCase):
 		self.assertEqual(test_build.name, newly_created_build.name)
 
 	@patch("press.press.doctype.deploy_candidate.deploy_candidate.frappe.enqueue_doc", new=Mock())
-	@patch("press.press.doctype.deploy_candidate.deploy_candidate.frappe.db.commit", new=Mock())
 	@patch.object(Bench, "after_insert", new=Mock())
 	@patch.object(DeployCandidateBuild, "_process_run_build", new=Mock())
-	def test_multi_server_deploy(self, mock_enqueue):
-		app = create_test_app()
-
-		group = create_test_release_group(
-			[app], servers=[self.x86_build_server.name, self.arm_build_server.name]
-		)
-
-		dc: DeployCandidate = group.create_deploy_candidate()
+	def test_multi_server_deploy(self):
+		dc: DeployCandidate = self.deploy_candidate
 		deploy_candidate_build_name = dc.build_and_deploy()
 
 		# Intel Build
@@ -200,6 +234,7 @@ class TestDeployCandidateBuild(unittest.TestCase):
 		)
 		deploy_candidate_build.status = "Success"
 		deploy_candidate_build.docker_image = "testdockerimage"
+		deploy_candidate_build.includes_anydesk = True
 		deploy_candidate_build.save()
 		job = frappe._dict(
 			{
@@ -245,6 +280,8 @@ class TestDeployCandidateBuild(unittest.TestCase):
 			build_platform = frappe.get_value("Deploy Candidate Build", build, "platform")
 
 			self.assertEqual(server_platform, build_platform)
+			config = json.loads(frappe.get_value("Bench", bench, "bench_config"))
+			self.assertEqual(config.get("cli_sandbox"), True if build_platform == "x86_64" else None)
 			if build_platform == "arm64":
 				self.assertEqual(newly_created_build.name, build)
 			else:
