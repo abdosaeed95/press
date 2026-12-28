@@ -321,10 +321,10 @@
   },
   {
    "default": "0",
-   "fetch_from": "team.is_code_server_user",
    "fieldname": "is_code_server_enabled",
    "fieldtype": "Check",
    "label": "Is Code Server Enabled",
+   "no_copy": 1,
    "read_only": 1
   },
   {

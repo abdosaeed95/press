@@ -91,8 +91,6 @@ RUN wget https://github.com/wkhtmltopdf/wkhtmltopdf/releases/download/${WKHTMLTO
   && rm wkhtmltox_${WKHTMLTOPDF_VERSION}-1.focal_amd64.deb \
   `#stage-pre-wkhtmltopdf`
 
-RUN curl -fsSL https://code-server.dev/install.sh | sh `#stage-pre-code-server`
-
 # Install Fonts
 RUN git clone --progress --depth 1 https://github.com/frappe/fonts.git /tmp/fonts \
   && rm -rf /etc/fonts && mv /tmp/fonts/etc_fonts /etc/fonts \
@@ -177,7 +175,7 @@ ENV FRAPPE_HARD_LINK_ASSETS True
 
 RUN command -v lpoptions && command -v lpinfo && command -v lpadmin
 
-EXPOSE 8000 8088 9000 2200
+EXPOSE 8000 9000 2200
 CMD ["supervisord"]
 
 # Console mounts a persistent sites volume over the image's sites directory.

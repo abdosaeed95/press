@@ -243,6 +243,10 @@ class Bench(Document):
 		):
 			bench_config["cli_sandbox"] = True
 
+		# Group overrides cannot enable a service missing from the image.
+		bench_config["is_code_server_enabled"] = bool(
+			self.is_code_server_enabled and bench_config.get("is_code_server_enabled", True)
+		)
 		self.bench_config = json.dumps(bench_config, indent=4)
 
 	def set_apps(self, candidate: "DeployCandidate"):
@@ -276,6 +280,7 @@ class Bench(Document):
 		self.set_apps(candidate)
 
 		if self.is_new():
+			self.is_code_server_enabled = 0
 			self.port_offset = self.get_unused_port_offset()
 
 		config = {
@@ -327,7 +332,6 @@ class Bench(Document):
 			"environment_variables": self.get_environment_variables(),
 			"single_container": True,
 			"gunicorn_threads_per_worker": self.gunicorn_threads_per_worker,
-			"is_code_server_enabled": self.is_code_server_enabled,
 			"use_rq_workerpool": self.use_rq_workerpool,
 		}
 
