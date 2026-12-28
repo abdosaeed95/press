@@ -12,7 +12,6 @@
   "column_break_5",
   "frappe",
   "public",
-  "exclude_from_slim_images",
   "hide_from_updates",
   "section_break_9",
   "url",
@@ -75,14 +74,6 @@
    "fieldtype": "Data",
    "hidden": 1,
    "label": "Installation"
-  },
-  {
-   "default": "0",
-   "description": "Remove this app from slim runtime images. Full images still include it.",
-   "fieldname": "exclude_from_slim_images",
-   "fieldtype": "Check",
-   "in_standard_filter": 1,
-   "label": "Exclude From Slim Images"
   },
   {
    "default": "0",

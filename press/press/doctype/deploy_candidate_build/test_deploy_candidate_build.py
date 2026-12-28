@@ -99,12 +99,12 @@ class TestDeployCandidateBuild(unittest.TestCase):
 		self.arm_build_server = create_test_server(platform="arm64", use_for_build=True)
 
 	@patch("press.press.doctype.deploy_candidate_build.deploy_candidate_build.Agent")
-	def test_agent_build_publishes_runtime_image(self, agent):
+	def test_agent_build_publishes_one_compressed_image(self, agent):
 		build = self.deploy_candidate_build
 		frappe.db.set_value(
 			"Release Group",
 			build.candidate.group,
-			{"apply_new_build": 1, "build_runtime_image": 1},
+			{"apply_new_build": 1},
 		)
 		build.build_server = self.x86_build_server.name
 		build.docker_image_repository = "registry.example.test/fodista/bench"
@@ -124,13 +124,13 @@ class TestDeployCandidateBuild(unittest.TestCase):
 
 		parameters = agent.return_value.run_build.call_args.args[0]
 		self.assertTrue(parameters["apply_new_build"])
-		self.assertTrue(parameters["build_runtime_image"])
+		agent.return_value.run_build.assert_called_once()
 		self.assertEqual(parameters["image_compression"], "zstd")
 		self.assertEqual(parameters["image_compression_level"], 22)
 		self.assertTrue(parameters["force_compression"])
 
 	@patch("press.press.doctype.deploy_candidate_build.deploy_candidate_build.Agent")
-	def test_agent_build_skips_runtime_image_without_opt_in(self, agent):
+	def test_agent_build_preserves_legacy_compression(self, agent):
 		build = self.deploy_candidate_build
 		build.build_server = self.x86_build_server.name
 		build.docker_image_repository = "registry.example.test/fodista/bench"
@@ -150,29 +150,8 @@ class TestDeployCandidateBuild(unittest.TestCase):
 
 		parameters = agent.return_value.run_build.call_args.args[0]
 		self.assertFalse(parameters["apply_new_build"])
-		self.assertFalse(parameters["build_runtime_image"])
+		self.assertEqual(parameters["image_tag"], "build-001")
 		self.assertNotIn("image_compression", parameters)
-
-	def test_runtime_image_digest_is_saved_from_agent(self):
-		build = self.deploy_candidate_build
-		build._set_output_parsers = Mock()
-		build.has_remote_build_failed = Mock(return_value=False)
-		build._update_status_from_remote_build_job = Mock()
-		build.correct_upload_step_status = Mock()
-		job = frappe._dict(
-			{
-				"data": json.dumps(
-					{
-						"output": "{}",
-						"runtime_image_digest": "sha256:runtime",
-					}
-				)
-			}
-		)
-
-		build._process_run_build(job, {}, None)
-
-		self.assertEqual(build.runtime_image_digest, "sha256:runtime")
 
 	@patch("press.press.doctype.deploy_candidate.deploy_candidate.frappe.enqueue_doc", new=Mock())
 	@patch.object(DeployCandidateBuild, "_process_run_build", new=Mock())
