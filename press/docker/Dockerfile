@@ -118,10 +118,6 @@ ENV {{ doc.get_dependency_version("wkhtmltopdf", True) }}
   {% endif %}
 {% endif %}
 
-{% if doc.is_code_server_enabled %}
-RUN curl -fsSL https://code-server.dev/install.sh | sh `#stage-pre-code-server`
-{% endif %}
-
 # Install Fonts
 RUN git clone --progress --depth 1 https://github.com/frappe/fonts.git /tmp/fonts \
   && rm -rf /etc/fonts && mv /tmp/fonts/etc_fonts /etc/fonts \
@@ -271,34 +267,19 @@ RUN git config --global --add safe.directory /home/frappe/context/apps/{{ app.ap
       `#stage-apps-{{ app.app }}`
 
   {% if doc.apply_new_build %}
-  {% if doc.is_code_server_enabled %}
-  # Code-server images retain the prepared Git metadata for interactive development.
-  COPY --chown=frappe:frappe apps/{{ app.app }}/.git /home/frappe/frappe-bench/apps/{{ app.app }}/.git
-
-  # Code-server images also retain the prepared dashboard source.
-  COPY --chown=frappe:frappe apps/{{ app.app }}/dashboard /home/frappe/frappe-bench/apps/{{ app.app }}/dashboard
-  {% endif %}
-
   # Build the prepared submodule source with caching
   RUN --mount=type=cache,target=/home/frappe/.cache,uid=1000,gid=1000 \
-      {% if not doc.is_code_server_enabled %}
       --mount=type=bind,source=apps/{{ app.app }}/dashboard,target=/tmp/{{ app.app }}-dashboard-source \
-      {% endif %}
       --mount=type=cache,sharing=locked,target=/home/frappe/frappe-bench/apps/{{ app.app }}/dashboard/node_modules,uid=1000,gid=1000 \
-      {% if not doc.is_code_server_enabled %}
       find /home/frappe/frappe-bench/apps/{{ app.app }}/dashboard -mindepth 1 -maxdepth 1 ! -name node_modules -exec rm -rf {} + \
       && tar --exclude='./node_modules' -C /tmp/{{ app.app }}-dashboard-source -cf - . \
         | tar -C /home/frappe/frappe-bench/apps/{{ app.app }}/dashboard -xf - \
-      && \
-      {% endif %}
-      cd /home/frappe/frappe-bench/apps/{{ app.app }}/dashboard \
+      && cd /home/frappe/frappe-bench/apps/{{ app.app }}/dashboard \
       && yarn install --frozen-lockfile --non-interactive \
       && NODE_ENV=production yarn run build \
       && bench build --app {{ app.app }} \
-      {% if not doc.is_code_server_enabled %}
       && find /home/frappe/frappe-bench/apps/{{ app.app }}/{{ app.app }}/public/dashboard -type f -name '*.map' -delete \
       && find /home/frappe/frappe-bench/apps/{{ app.app }}/dashboard -mindepth 1 -maxdepth 1 ! -name node_modules -exec rm -rf {} + \
-      {% endif %}
       `#stage-apps-Build-{{ app.app }}`
   {% else %}
   # Keep dashboard sources for maintenance builds.
@@ -363,12 +344,12 @@ ENV HISTTIMEFORMAT "%Y-%m-%d %T "
 
 RUN command -v lpoptions && command -v lpinfo && command -v lpadmin
 
-EXPOSE 8000 9000 2200 8088
+EXPOSE 8000 9000 2200
 CMD ["supervisord"]
 
 {% if doc.apply_new_build %}
 {% for app in doc.apps %}
-{% if app.app == "fodista" and not doc.is_code_server_enabled %}
+{% if app.app == "fodista" %}
 # Keep Fodista dashboard source available for one-off maintenance builds.
 COPY --chown=frappe:frappe apps/{{ app.app }}/dashboard /home/frappe/frappe-bench/apps/{{ app.app }}/dashboard
 {% endif %}

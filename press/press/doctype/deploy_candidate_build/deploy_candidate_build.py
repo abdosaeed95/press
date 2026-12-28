@@ -118,7 +118,6 @@ STEP_SLUG_MAP = {
 	("pre", "node"): "Install Node.js",
 	("pre", "yarn"): "Install Yarn",
 	("pre", "pip"): "Install pip",
-	("pre", "code-server"): "Install Code Server",
 	("bench", "bench"): "Install Bench",
 	("bench", "env"): "Setup Virtual Environment",
 	("validate", "pre-build"): "Pre-build",

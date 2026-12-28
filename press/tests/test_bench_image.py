@@ -24,6 +24,15 @@ def render(template="Dockerfile", optimized=True, code_server=False):
 
 
 class TestBenchImage(unittest.TestCase):
+	def test_legacy_code_server_settings_cannot_change_images(self):
+		for template in ("Dockerfile", "Dockerfile_Bench_5_2_1", "config/supervisor.conf"):
+			for optimized in (True, False):
+				with self.subTest(template=template, optimized=optimized):
+					rendered = render(template, optimized, code_server=True)
+					self.assertEqual(rendered, render(template, optimized, code_server=False))
+					self.assertNotIn("code-server", rendered)
+					self.assertNotIn("8088", rendered)
+
 	def test_one_supervised_image_with_prebuilt_assets(self):
 		for template in ("Dockerfile", "Dockerfile_Bench_5_2_1"):
 			for optimized in (True, False):
