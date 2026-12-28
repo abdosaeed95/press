@@ -101,11 +101,6 @@ class TestDeployCandidateBuild(unittest.TestCase):
 	@patch("press.press.doctype.deploy_candidate_build.deploy_candidate_build.Agent")
 	def test_agent_build_publishes_one_compressed_image(self, agent):
 		build = self.deploy_candidate_build
-		frappe.db.set_value(
-			"Release Group",
-			build.candidate.group,
-			{"apply_new_build": 1},
-		)
 		build.build_server = self.x86_build_server.name
 		build.docker_image_repository = "registry.example.test/fodista/bench"
 		build.docker_image_tag = "build-001"
@@ -120,18 +115,48 @@ class TestDeployCandidateBuild(unittest.TestCase):
 			)
 		)
 
-		build._run_agent_jobs()
+		for enabled in (0, 1):
+			build.candidate.apply_new_build = enabled
+			agent.reset_mock()
+			build._run_agent_jobs()
 
-		parameters = agent.return_value.run_build.call_args.args[0]
-		self.assertTrue(parameters["apply_new_build"])
-		agent.return_value.run_build.assert_called_once()
-		self.assertEqual(parameters["image_compression"], "zstd")
-		self.assertEqual(parameters["image_compression_level"], 22)
-		self.assertTrue(parameters["force_compression"])
+			agent.return_value.run_build.assert_called_once()
+			parameters = agent.return_value.run_build.call_args.args[0]
+			self.assertTrue(parameters["apply_new_build"])
+			self.assertEqual(parameters["image_compression"], "zstd")
+			self.assertEqual(parameters["image_compression_level"], 22)
+			self.assertTrue(parameters["force_compression"])
+			self.assertTrue(parameters["oci_mediatypes"])
+
+	def test_local_push_always_compresses_all_layers(self):
+		build = self.deploy_candidate_build
+		build.docker_image_repository = "registry.example.test/fodista/bench"
+		build.docker_image_tag = "build-001"
+		for enabled in (0, 1):
+			build.candidate.apply_new_build = enabled
+			build.no_push = False
+			command = build._get_local_build_command(build._use_buildx_builder())
+			self.assertIn("--builder", command)
+			output = command[command.index("--output") + 1].split(",")
+			for option in (
+				"push=true",
+				"compression=zstd",
+				"compression-level=22",
+				"force-compression=true",
+				"oci-mediatypes=true",
+			):
+				self.assertIn(option, output)
+
+			build.no_push = True
+			command = build._get_local_build_command(build._use_buildx_builder())
+			self.assertIn("--load", command)
+			self.assertNotIn("--output", command)
+			self.assertEqual("--builder" in command, bool(enabled))
 
 	@patch("press.press.doctype.deploy_candidate_build.deploy_candidate_build.Agent")
-	def test_agent_build_preserves_legacy_compression(self, agent):
+	def test_agent_build_without_push_preserves_local_build(self, agent):
 		build = self.deploy_candidate_build
+		build.no_push = True
 		build.build_server = self.x86_build_server.name
 		build.docker_image_repository = "registry.example.test/fodista/bench"
 		build.docker_image_tag = "build-001"

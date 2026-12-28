@@ -367,7 +367,7 @@
   },
   {
    "default": "0",
-   "description": "Use the optimized BuildKit pipeline with compressed and reusable image layers. When disabled, images use the original build and push flow.",
+   "description": "Use maximum compression for the build context and use the dedicated BuildKit builder for local-only builds. All registry pushes use maximum compression.",
    "fieldname": "apply_new_build",
    "fieldtype": "Check",
    "in_standard_filter": 1,
