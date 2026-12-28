@@ -17,7 +17,6 @@ from datetime import datetime, timedelta
 from enum import Enum
 from functools import cached_property
 
-import docker
 import frappe
 import semantic_version
 from frappe.core.utils import find
@@ -1063,6 +1062,10 @@ class DeployCandidateBuild(Document):
 				env=environment,
 			)
 
+	def _use_buildx_builder(self) -> bool:
+		"""All registry pushes require the BuildKit compression exporter."""
+		return not self.no_push or bool(self.candidate.apply_new_build)
+
 	def _local_image_name(self) -> str:
 		return f"{self.docker_image_repository}:{self.docker_image_tag}"
 
@@ -1082,7 +1085,7 @@ class DeployCandidateBuild(Document):
 		if self.no_cache:
 			command.append("--no-cache")
 
-		if not apply_new_build or self.no_push:
+		if self.no_push:
 			command.append("--load")
 		else:
 			output = ",".join(
@@ -1153,28 +1156,6 @@ class DeployCandidateBuild(Document):
 			if metadata_file:
 				os.remove(metadata_file)
 
-	def _push_local_image(self, settings: frappe._dict):
-		self.upload_step_updater.start()
-		client = docker.from_env(timeout=5 * 60)
-		try:
-			output = client.images.push(
-				self.docker_image_repository,
-				self.docker_image_tag,
-				stream=True,
-				decode=True,
-				auth_config={
-					"username": settings.docker_registry_username,
-					"password": settings.docker_registry_password,
-					"serveraddress": settings.docker_registry_url,
-				},
-			)
-			self.upload_step_updater.process(output)
-			if self.upload_step_updater.upload_step.status == "Failure":
-				raise RuntimeError("Failed to push Docker image")
-			self.upload_step_updater.end("Success")
-		finally:
-			client.close()
-
 	def _record_local_push(self, digest: str):
 		self.upload_step_updater.start()
 		self.upload_step_updater.process(
@@ -1184,13 +1165,11 @@ class DeployCandidateBuild(Document):
 
 	def _run_local_build(self):
 		settings = self._fetch_registry_settings()
-		apply_new_build = bool(self.candidate.apply_new_build)
+		apply_new_build = self._use_buildx_builder()
 		docker_config = tempfile.TemporaryDirectory(prefix="press-docker-config-")
 		self.set_status(Status.RUNNING)
 		try:
-			environment = self._local_build_environment(
-				docker_config.name if apply_new_build and not self.no_push else None
-			)
+			environment = self._local_build_environment(docker_config.name if not self.no_push else None)
 			if apply_new_build:
 				if not self.no_push:
 					self._login_local_registry(environment, settings)
@@ -1198,10 +1177,7 @@ class DeployCandidateBuild(Document):
 
 			image_digest = self._build_local_image(environment, apply_new_build)
 			if not self.no_push:
-				if apply_new_build:
-					self._record_local_push(image_digest)
-				else:
-					self._push_local_image(settings)
+				self._record_local_push(image_digest)
 		finally:
 			docker_config.cleanup()
 
@@ -1214,7 +1190,7 @@ class DeployCandidateBuild(Document):
 	def _run_agent_jobs(self):
 		context_filename = self._package_and_upload_context()
 		settings = self._fetch_registry_settings()
-		apply_new_build = bool(self.candidate.apply_new_build)
+		apply_new_build = self._use_buildx_builder()
 
 		build_parameters = {
 			"filename": context_filename,
