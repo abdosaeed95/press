@@ -179,3 +179,9 @@ RUN command -v lpoptions && command -v lpinfo && command -v lpadmin
 
 EXPOSE 8000 8088 9000 2200
 CMD ["supervisord"]
+
+# Console mounts a persistent sites volume over the image's sites directory.
+# Preserve app public symlinks, which resolve in both backend and nginx.
+RUN mkdir -p /home/frappe/runtime \
+  && cp -a sites/assets /home/frappe/runtime/sites-assets \
+  && test -s /home/frappe/runtime/sites-assets/assets.json

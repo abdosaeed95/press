@@ -113,10 +113,6 @@ class DeployCandidate(Document):
 	def apply_new_build(self):
 		return frappe.db.get_value("Release Group", self.group, "apply_new_build")
 
-	@cached_property
-	def build_runtime_image(self):
-		return frappe.db.get_value("Release Group", self.group, "build_runtime_image")
-
 	@staticmethod
 	def get_list_query(query):
 		results = query.run(as_dict=True)

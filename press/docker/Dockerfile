@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.10
-FROM ubuntu:22.04{% if doc.apply_new_build %} AS builder{% endif %}
+FROM ubuntu:22.04
 
 ENV FRAPPE_DOCKER_BUILD True
 ENV LANG C.UTF-8
@@ -283,8 +283,8 @@ RUN git config --global --add safe.directory /home/frappe/context/apps/{{ app.ap
   RUN --mount=type=cache,target=/home/frappe/.cache,uid=1000,gid=1000 \
       {% if not doc.is_code_server_enabled %}
       --mount=type=bind,source=apps/{{ app.app }}/dashboard,target=/tmp/{{ app.app }}-dashboard-source \
-      --mount=type=cache,sharing=locked,target=/home/frappe/frappe-bench/apps/{{ app.app }}/dashboard/node_modules,uid=1000,gid=1000 \
       {% endif %}
+      --mount=type=cache,sharing=locked,target=/home/frappe/frappe-bench/apps/{{ app.app }}/dashboard/node_modules,uid=1000,gid=1000 \
       {% if not doc.is_code_server_enabled %}
       find /home/frappe/frappe-bench/apps/{{ app.app }}/dashboard -mindepth 1 -maxdepth 1 ! -name node_modules -exec rm -rf {} + \
       && tar --exclude='./node_modules' -C /tmp/{{ app.app }}-dashboard-source -cf - . \
@@ -301,12 +301,12 @@ RUN git config --global --add safe.directory /home/frappe/context/apps/{{ app.ap
       {% endif %}
       `#stage-apps-Build-{{ app.app }}`
   {% else %}
-  # Preserve the original full image source and build flow.
+  # Keep dashboard sources for maintenance builds.
   COPY --chown=frappe:frappe apps/{{ app.app }}/.git /home/frappe/frappe-bench/apps/{{ app.app }}/.git
   COPY --chown=frappe:frappe apps/{{ app.app }}/dashboard /home/frappe/frappe-bench/apps/{{ app.app }}/dashboard
 
   RUN --mount=type=cache,target=/home/frappe/.cache,uid=1000,gid=1000 \
-      --mount=type=cache,target=/home/frappe/frappe-bench/apps/{{ app.app }}/node_modules,uid=1000,gid=1000 \
+      --mount=type=cache,sharing=locked,target=/home/frappe/frappe-bench/apps/{{ app.app }}/dashboard/node_modules,uid=1000,gid=1000 \
       cd /home/frappe/frappe-bench/apps/{{ app.app }}/dashboard \
       && yarn install \
       && NODE_ENV=production yarn run build \
@@ -321,6 +321,11 @@ RUN git config --global --add safe.directory /home/frappe/context/apps/{{ app.ap
       {% if app.use_cached %}
       --cache-key {{ app.hash }} {% if doc.compress_app_cache %}--compress-artifacts{% endif %} \
       {% endif %} \
+      {% if app.app in ["kds", "qr_menu", "smart_shelf", "linkly", "cx"] %}
+      && if [ -d apps/{{ app.app }}/{{ app.app }}/public/dashboard/_next/static ]; then \
+        rm -rf apps/{{ app.app }}/dashboard/node_modules apps/{{ app.app }}/dashboard/.next; \
+      fi && true \
+      {% endif %}
       `#stage-apps-{{ app.app }}`
   {% endif %}
 
@@ -345,16 +350,6 @@ RUN --mount=type=bind,source=app_updates/{{ app.app }},target=/home/frappe/conte
 COPY --chown=frappe:frappe config /home/frappe/frappe-bench/config
 COPY --chown=frappe:frappe apps.txt /home/frappe/frappe-bench/sites/apps.txt
 
-{% if doc.apply_new_build %}
-# Keep only the Node.js dependency closure needed by Frappe realtime.
-RUN --mount=type=cache,target=/home/frappe/.cache,uid=1000,gid=1000 \
-  mkdir -p /home/frappe/runtime/socketio \
-  && node -e 'const fs = require("fs"); const source = require("./apps/frappe/package.json"); const names = ["socket.io", "@redis/client", "superagent", "cookie"]; const dependencies = Object.fromEntries(names.map((name) => [name, source.dependencies[name]])); fs.writeFileSync("/home/frappe/runtime/socketio/package.json", JSON.stringify({ private: true, dependencies }, null, 2))' \
-  && cp apps/frappe/yarn.lock /home/frappe/runtime/socketio/yarn.lock \
-  && cd /home/frappe/runtime/socketio \
-  && yarn install --frozen-lockfile --production --ignore-scripts --non-interactive
-{% endif %}
-
 # Create custom mounts
 {% for m in doc.container_mounts %}
 RUN mkdir -p {{ m.destination }} && \
@@ -372,108 +367,6 @@ EXPOSE 8000 9000 2200 8088
 CMD ["supervisord"]
 
 {% if doc.apply_new_build %}
-# Prepare independent runtime layers without retaining the builder history.
-FROM builder AS runtime-files
-
-USER root
-
-COPY slim-excluded-apps.txt /tmp/slim-excluded-apps.txt
-COPY prepare-runtime-assets.py /tmp/prepare-runtime-assets.py
-
-RUN install -m 0755 /home/frappe/.nvm/versions/node/v${NODE_VERSION}/bin/node /usr/local/bin/node \
-  && mv /home/frappe/frappe-bench/sites/assets /home/frappe/runtime/sites-assets \
-  && mkdir -p /home/frappe/frappe-bench/sites/assets \
-  && chown -R frappe:frappe /home/frappe/runtime /home/frappe/frappe-bench/sites/assets \
-  && while IFS= read -r app; do \
-    [ -n "$app" ] || continue; \
-    /home/frappe/frappe-bench/env/bin/python -m pip uninstall --yes "$app"; \
-    rm -rf "/home/frappe/frappe-bench/apps/$app" "/home/frappe/runtime/sites-assets/$app"; \
-    sed -i "\\|^${app}$|d" /home/frappe/frappe-bench/sites/apps.txt; \
-  done < /tmp/slim-excluded-apps.txt \
-  && /home/frappe/frappe-bench/env/bin/python /tmp/prepare-runtime-assets.py \
-    /home/frappe/runtime/sites-assets /tmp/slim-excluded-apps.txt \
-  && rm /tmp/slim-excluded-apps.txt /tmp/prepare-runtime-assets.py \
-  && find /home/frappe/frappe-bench/apps -type d \( -name node_modules -o -name .next -o -name .turbo -o -name .git \) -prune -exec rm -rf {} + \
-  && find /home/frappe/frappe-bench/apps /home/frappe/runtime/sites-assets -type f -name '*.map' -delete \
-  && rm -rf /home/frappe/.nvm /home/frappe/.cache /home/frappe/context /root/.cache /tmp/* \
-  && rm -rf /var/lib/apt/lists/* /var/cache/apt/* /usr/share/doc/* /usr/share/man/* /usr/share/info/* /tmp/*
-
-FROM runtime-files AS runtime-layers
-
-RUN mkdir -p \
-    /runtime-layers/apps/home/frappe/frappe-bench \
-    /runtime-layers/asset-manifests/home/frappe/runtime/sites-assets \
-    /runtime-layers/assets/home/frappe \
-    /runtime-layers/bench/home/frappe \
-    /runtime-layers/python/home/frappe/frappe-bench \
-    /runtime-layers/system \
-    /runtime-layers/tooling/home/frappe \
-  && mv /home/frappe/frappe-bench/apps /runtime-layers/apps/home/frappe/frappe-bench/apps \
-  && mv /home/frappe/frappe-bench/env /runtime-layers/python/home/frappe/frappe-bench/env \
-  && mv /home/frappe/runtime/sites-assets/assets*.json \
-    /runtime-layers/asset-manifests/home/frappe/runtime/sites-assets \
-  && mv /home/frappe/runtime /runtime-layers/assets/home/frappe/runtime \
-  && mv /home/frappe/frappe-bench /runtime-layers/bench/home/frappe/frappe-bench \
-  && mv /home/frappe/.local /runtime-layers/tooling/home/frappe/.local \
-  && chown -R frappe:frappe /runtime-layers/*/home/frappe \
-  && for path in /*; do \
-    case "$path" in \
-      /dev|/home|/proc|/runtime-layers|/sys) continue ;; \
-      /etc|/run) cp -a "$path" /runtime-layers/system/ ;; \
-      *) cp -al "$path" /runtime-layers/system/ ;; \
-    esac; \
-  done
-
-FROM scratch AS runtime
-
-# Stable operating-system files.
-COPY --link --from=runtime-layers /runtime-layers/system/ /
-
-# Small user and bench metadata.
-COPY --link --from=runtime-layers /home /home
-COPY --link --from=runtime-layers /runtime-layers/tooling/ /
-COPY --link --from=runtime-layers /runtime-layers/bench/ /
-
-# Python dependencies remain reusable when only app source changes.
-COPY --link --from=runtime-layers /runtime-layers/python/ /
-
-# Keep each included app in its own reusable layer.
-{% for app in doc.apps %}
-{% if app.app_name not in slim_excluded_apps %}
-COPY --link --from=runtime-layers /runtime-layers/apps/home/frappe/frappe-bench/apps/{{ app.app }} /home/frappe/frappe-bench/apps/{{ app.app }}
-{% endif %}
-{% endfor %}
-
-# Stable runtime assets.
-COPY --link --from=runtime-layers /runtime-layers/assets/ /
-
-# Small asset manifests change when an app produces new bundle hashes.
-COPY --link --from=runtime-layers /runtime-layers/asset-manifests/ /
-
-ENV LANG=C.UTF-8 \
-  HOME=/home/frappe \
-  PATH="/home/frappe/.local/bin:/home/frappe/frappe-bench/env/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
-  NODE_PATH=/home/frappe/runtime/socketio/node_modules \
-  PYTHONUNBUFFERED=1 \
-  OPENBLAS_NUM_THREADS=1 \
-  MKL_NUM_THREADS=1 \
-  FRAPPE_HARD_LINK_ASSETS=True
-{% for v in doc.environment_variables %}
-ENV {{v.key}} {{ v.value }}
-{% endfor %}
-
-USER frappe
-WORKDIR /home/frappe/frappe-bench
-
-RUN command -v lpoptions && command -v lpinfo && command -v lpadmin
-
-EXPOSE 8000 9000
-CMD ["/home/frappe/frappe-bench/env/bin/gunicorn", "--chdir", "/home/frappe/frappe-bench/sites", "--bind", "0.0.0.0:8000", "--workers", "6", "--timeout", "120", "--graceful-timeout", "30", "--worker-tmp-dir", "/dev/shm", "frappe.app:application", "--preload", "--max-requests", "5000", "--max-requests-jitter", "1000"]
-
-# Preserve the current image as the default target for Agent-managed benches,
-# SSH, code-server, and in-place source updates.
-FROM builder AS full
-
 {% for app in doc.apps %}
 {% if app.app == "fodista" and not doc.is_code_server_enabled %}
 # Keep Fodista dashboard source available for one-off maintenance builds.
@@ -481,3 +374,9 @@ COPY --chown=frappe:frappe apps/{{ app.app }}/dashboard /home/frappe/frappe-benc
 {% endif %}
 {% endfor %}
 {% endif %}
+
+# Console mounts a persistent sites volume over the image's sites directory.
+# Preserve app public symlinks, which resolve in both backend and nginx.
+RUN mkdir -p /home/frappe/runtime \
+  && cp -a sites/assets /home/frappe/runtime/sites-assets \
+  && test -s /home/frappe/runtime/sites-assets/assets.json

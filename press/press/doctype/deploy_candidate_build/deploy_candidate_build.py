@@ -219,7 +219,6 @@ class DeployCandidateBuild(Document):
 		platform: DF.Data | None
 		retry_count: DF.Int
 		run_build: DF.Check
-		runtime_image_digest: DF.Data | None
 		scheduled_time: DF.Datetime | None
 		status: DF.Literal["Draft", "Scheduled", "Pending", "Preparing", "Running", "Success", "Failure"]
 		team: DF.Link
@@ -332,15 +331,6 @@ class DeployCandidateBuild(Document):
 		python_version = self._parse_python_version(version)
 		return python_version in GET_PIP_VERSION_MODIFIED_URL
 
-	def _get_slim_excluded_apps(self) -> list[str]:
-		if not self.candidate.apply_new_build or not self.candidate.build_runtime_image:
-			return []
-
-		excluded_apps = set(frappe.get_all("App", {"exclude_from_slim_images": True}, pluck="name"))
-		return [
-			app.app_name for app in self.candidate.apps if app.app != "frappe" and app.app in excluded_apps
-		]
-
 	def _includes_anydesk(self, pmf) -> bool:
 		# A dependency declared by arbitrary app code must not opt a bench into sandbox policies.
 		for app in self.candidate.apps:
@@ -381,7 +371,6 @@ class DeployCandidateBuild(Document):
 					"requires_version_based_get_pip": requires_version_based_get_pip,
 					"is_arm_build": self.platform == "arm64",
 					"includes_anydesk": self.includes_anydesk,
-					"slim_excluded_apps": self._get_slim_excluded_apps(),
 				},
 				is_path=True,
 			)
@@ -404,17 +393,11 @@ class DeployCandidateBuild(Document):
 			content = "\n".join([app.app_name for app in self.candidate.apps])
 			f.write(content)
 
-	def _generate_slim_excluded_apps_txt(self):
-		excluded_apps_txt = os.path.join(self.build_directory, "slim-excluded-apps.txt")
-		with open(excluded_apps_txt, "w") as f:
-			f.writelines(f"{app}\n" for app in self._get_slim_excluded_apps())
-
 	def _copy_config_files(self):
 		for target in [
 			"common_site_config.json",
 			"supervisord.conf",
 			".vimrc",
-			"prepare-runtime-assets.py",
 		]:
 			shutil.copy(os.path.join(frappe.get_app_path("press", "docker"), target), self.build_directory)
 
@@ -837,7 +820,6 @@ class DeployCandidateBuild(Document):
 	):
 		job_data = json.loads(job.data or "{}")
 		output_data = json.loads(job_data.get("output", "{}"))
-		self.runtime_image_digest = job_data.get("runtime_image_digest")
 
 		"""
 		Due to how agent - press communication takes place, every time an
@@ -916,7 +898,6 @@ class DeployCandidateBuild(Document):
 			self._generate_config_from_template(config_template)
 
 		self._generate_apps_txt()
-		self._generate_slim_excluded_apps_txt()
 		self.candidate.generate_ssh_keys(self.build_directory)
 
 	def _prepare_build(self):
@@ -1081,51 +1062,36 @@ class DeployCandidateBuild(Document):
 				env=environment,
 			)
 
-	def _local_image_name(self, runtime: bool = False) -> str:
-		tag = f"{self.docker_image_tag}-slim" if runtime else self.docker_image_tag
-		return f"{self.docker_image_repository}:{tag}"
+	def _local_image_name(self) -> str:
+		return f"{self.docker_image_repository}:{self.docker_image_tag}"
 
 	def _get_local_build_command(
 		self,
 		apply_new_build: bool,
 		metadata_file: str | None = None,
-		runtime: bool = False,
 	) -> list[str]:
 		platform = "linux/arm64" if self.platform == "arm64" else "linux/amd64"
 		command = ["docker", "buildx", "build"]
 		if apply_new_build:
 			command.extend(["--builder", LOCAL_BUILDX_BUILDER])
-		command.extend(["--platform", platform, "-t", self._local_image_name(runtime)])
+		command.extend(["--platform", platform, "-t", self._local_image_name()])
 
 		if metadata_file:
 			command.extend(["--metadata-file", metadata_file])
-		if runtime:
-			command.extend(["--target", "runtime"])
 		if self.no_cache:
 			command.append("--no-cache")
 
 		if not apply_new_build or self.no_push:
 			command.append("--load")
 		else:
-			if runtime:
-				cache_ref = f"{self.docker_image_repository}:runtime-buildcache"
-				command.extend(["--cache-from", f"type=registry,ref={cache_ref}"])
-				command.extend(
-					[
-						"--cache-to",
-						f"type=registry,ref={cache_ref},mode=min,compression=zstd,"
-						"compression-level=22,force-compression=false,oci-mediatypes=true,"
-						"image-manifest=true,ignore-error=true",
-					]
-				)
 			output = ",".join(
 				[
 					"type=image",
-					f"name={self._local_image_name(runtime)}",
+					f"name={self._local_image_name()}",
 					"push=true",
 					"compression=zstd",
 					"compression-level=22",
-					f"force-compression={str(not runtime).lower()}",
+					"force-compression=true",
 					"oci-mediatypes=true",
 					"name-canonical=true",
 				]
@@ -1148,14 +1114,14 @@ class DeployCandidateBuild(Document):
 		if return_code := process.wait():
 			raise subprocess.CalledProcessError(return_code, command)
 
-	def _build_local_image(self, environment: dict, apply_new_build: bool, runtime: bool = False):
+	def _build_local_image(self, environment: dict, apply_new_build: bool):
 		metadata_file = None
 		if apply_new_build:
 			file_descriptor, metadata_file = tempfile.mkstemp(suffix=".metadata.json")
 			os.close(file_descriptor)
 
 		try:
-			command = self._get_local_build_command(apply_new_build, metadata_file, runtime)
+			command = self._get_local_build_command(apply_new_build, metadata_file)
 			self.build_output_parser.parse_and_update(self._run_local_command(command, environment))
 			if not metadata_file:
 				return None
@@ -1165,8 +1131,6 @@ class DeployCandidateBuild(Document):
 			if not digest:
 				raise RuntimeError("BuildKit did not return an image digest")
 
-			if runtime:
-				self.runtime_image_digest = digest
 			self.build_output_parser.parse_and_update([f"#0 writing image {digest} done\n"])
 			if not self.no_push:
 				subprocess.run(
@@ -1175,7 +1139,7 @@ class DeployCandidateBuild(Document):
 						"buildx",
 						"imagetools",
 						"inspect",
-						f"{self._local_image_name(runtime)}@{digest}",
+						f"{self._local_image_name()}@{digest}",
 					],
 					check=True,
 					capture_output=True,
@@ -1210,10 +1174,10 @@ class DeployCandidateBuild(Document):
 		finally:
 			client.close()
 
-	def _record_local_push(self, digests: list[tuple[str, str]]):
+	def _record_local_push(self, digest: str):
 		self.upload_step_updater.start()
 		self.upload_step_updater.process(
-			[{"id": image, "status": "Pushed", "progress": digest} for image, digest in digests]
+			[{"id": self._local_image_name(), "status": "Pushed", "progress": digest}]
 		)
 		self.upload_step_updater.end("Success")
 
@@ -1231,18 +1195,10 @@ class DeployCandidateBuild(Document):
 					self._login_local_registry(environment, settings)
 				self._ensure_local_buildx_builder(environment)
 
-			digests = []
 			image_digest = self._build_local_image(environment, apply_new_build)
-			if image_digest:
-				digests.append((self._local_image_name(), image_digest))
-
-			if apply_new_build and self.candidate.build_runtime_image:
-				runtime_digest = self._build_local_image(environment, apply_new_build, runtime=True)
-				digests.append((self._local_image_name(runtime=True), runtime_digest))
-
 			if not self.no_push:
 				if apply_new_build:
-					self._record_local_push(digests)
+					self._record_local_push(image_digest)
 				else:
 					self._push_local_image(settings)
 		finally:
@@ -1271,7 +1227,6 @@ class DeployCandidateBuild(Document):
 			"no_cache": self.no_cache,
 			"no_push": self.no_push,
 			"apply_new_build": apply_new_build,
-			"build_runtime_image": apply_new_build and bool(self.candidate.build_runtime_image),
 			# Next few values are not used by agent but are
 			# read in `process_run_build`
 			"deploy_candidate_build": self.name,
