@@ -116,7 +116,7 @@ class TestDeployCandidateBuild(unittest.TestCase):
 		)
 
 		for enabled in (0, 1):
-			frappe.db.set_value("Release Group", build.candidate.group, "apply_new_build", enabled)
+			build.candidate.apply_new_build = enabled
 			agent.reset_mock()
 			build._run_agent_jobs()
 
@@ -133,7 +133,7 @@ class TestDeployCandidateBuild(unittest.TestCase):
 		build.docker_image_repository = "registry.example.test/fodista/bench"
 		build.docker_image_tag = "build-001"
 		for enabled in (0, 1):
-			frappe.db.set_value("Release Group", build.candidate.group, "apply_new_build", enabled)
+			build.candidate.apply_new_build = enabled
 			build.no_push = False
 			command = build._get_local_build_command(build._use_buildx_builder())
 			self.assertIn("--builder", command)
