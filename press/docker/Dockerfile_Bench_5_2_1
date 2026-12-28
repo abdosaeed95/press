@@ -182,6 +182,7 @@ CMD ["supervisord"]
 
 # Console mounts a persistent sites volume over the image's sites directory.
 # Preserve app public symlinks, which resolve in both backend and nginx.
+COPY --chown=frappe:frappe validate_assets.py /tmp/validate_assets.py
 RUN mkdir -p /home/frappe/runtime \
   && cp -a sites/assets /home/frappe/runtime/sites-assets \
-  && test -s /home/frappe/runtime/sites-assets/assets.json
+  && env/bin/python /tmp/validate_assets.py sites/assets /home/frappe/runtime/sites-assets

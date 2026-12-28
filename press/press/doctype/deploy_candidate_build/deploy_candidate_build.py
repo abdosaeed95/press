@@ -396,6 +396,7 @@ class DeployCandidateBuild(Document):
 	def _copy_config_files(self):
 		for target in [
 			"common_site_config.json",
+			"validate_assets.py",
 			"supervisord.conf",
 			".vimrc",
 		]:
