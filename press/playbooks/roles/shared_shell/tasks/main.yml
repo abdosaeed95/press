@@ -1,0 +1,95 @@
+---
+- name: Check for the managed shell VM
+  stat:
+    path: /etc/systemd/system/press-shell.service
+  register: shell_unit
+
+- name: Disable the shared shell VM
+  systemd:
+    name: press-shell.service
+    state: stopped
+    enabled: false
+  when: not (shell_enabled | bool) and shell_unit.stat.exists
+
+- name: Check the Docker image builder
+  command: docker buildx version
+  register: shell_buildx
+  failed_when: false
+  changed_when: false
+  when: shell_enabled | bool
+
+- name: Add the builder on older Docker CE hosts
+  apt:
+    name: docker-buildx-plugin
+    state: present
+    update_cache: yes
+    cache_valid_time: 3600
+  when: (shell_enabled | bool) and shell_buildx.rc != 0
+
+- name: Create the isolated hypervisor user
+  ansible.builtin.user:
+    name: press-shell
+    system: yes
+    shell: /usr/sbin/nologin
+    create_home: no
+  when: shell_enabled | bool
+
+- name: Restrict the host runtime to the bench manager
+  file:
+    path: /var/lib/press-shell
+    state: directory
+    owner: root
+    group: frappe
+    mode: '0710'
+  when: shell_enabled | bool
+
+- name: Create the hypervisor root
+  file:
+    path: /var/lib/press-shell/root/image
+    state: directory
+    owner: root
+    mode: '0755'
+  when: shell_enabled | bool
+
+- name: Keep a stable socket directory across restarts
+  file:
+    path: /var/lib/press-shell/root/bridge
+    state: directory
+    owner: press-shell
+    mode: '0755'
+  when: shell_enabled | bool
+
+- name: Stage the managed shell files
+  copy:
+    src: "{{ item }}"
+    dest: /var/lib/press-shell/
+    owner: root
+    mode: '0644'
+  loop:
+    - guest
+    - vm.json
+    - press-shell.service
+    - install.sh
+    - check.py
+  when: shell_enabled | bool
+
+- name: Provision or update the offline microVM
+  command: /bin/bash /var/lib/press-shell/install.sh
+  register: shell_install
+  changed_when: "'installed' in shell_install.stdout"
+  when: shell_enabled | bool
+
+- name: Recover a previously unresponsive guest
+  systemd:
+    name: press-shell.service
+    state: restarted
+  when: (shell_enabled | bool) and (shell_recover | default(false) | bool) and not shell_install.changed
+
+- name: Verify the guest sandbox
+  command: /usr/bin/python3 /var/lib/press-shell/check.py
+  retries: 5
+  delay: 3
+  register: shell_health
+  until: shell_health.rc == 0
+  changed_when: false
+  when: shell_enabled | bool

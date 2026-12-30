@@ -1,2 +1,8 @@
 Exclude Slave Build,تخطي بناء صورة الخادم التابع
 Build only the regular image for this release group.,أنشئ الصورة العادية فقط لمجموعة الإصدارات هذه.
+Enable Shared Shell VM,تفعيل الآلة الافتراضية المشتركة للأوامر
+Run one offline sandbox VM on each eligible application server.,تشغيل آلة افتراضية معزولة دون اتصال بالشبكة على كل خادم تطبيقات مؤهل.
+Pilot Server,خادم التشغيل التجريبي
+Leave empty to include all eligible application servers.,اتركه فارغًا لتضمين جميع خوادم التطبيقات المؤهلة.
+Shared Shell VM Status,حالة الآلة الافتراضية المشتركة للأوامر
+Ready,جاهزة

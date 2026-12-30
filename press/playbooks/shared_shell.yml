@@ -1,0 +1,8 @@
+---
+- name: Reconcile shared shell VM
+  hosts: all
+  become: yes
+  become_user: root
+  gather_facts: no
+  roles:
+    - role: shared_shell

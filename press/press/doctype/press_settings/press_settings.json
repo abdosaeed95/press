@@ -182,6 +182,8 @@
   "agent_section",
   "agent_repository_owner",
   "agent_sentry_dsn",
+  "enable_shared_shell",
+  "shared_shell_pilot",
   "column_break_105",
   "agent_github_access_token",
   "branch",
@@ -1211,6 +1213,21 @@
   },
   {
    "default": "0",
+   "description": "Run one offline sandbox VM on each eligible application server.",
+   "fieldname": "enable_shared_shell",
+   "fieldtype": "Check",
+   "label": "Enable Shared Shell VM"
+  },
+  {
+   "depends_on": "enable_shared_shell",
+   "description": "Leave empty to include all eligible application servers.",
+   "fieldname": "shared_shell_pilot",
+   "fieldtype": "Link",
+   "label": "Pilot Server",
+   "options": "Server"
+  },
+  {
+   "default": "0",
    "description": "Run image builds on the Press host. Build Server is used when disabled.",
    "fieldname": "build_images_locally",
    "fieldtype": "Check",
@@ -1457,7 +1474,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2025-05-28 10:07:18.507316",
+ "modified": "2026-12-30 13:26:48.846228",
  "modified_by": "Administrator",
  "module": "Press",
  "name": "Press Settings",
