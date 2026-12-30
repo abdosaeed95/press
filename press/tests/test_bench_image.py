@@ -8,19 +8,23 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
-from jinja2 import Template
+from jinja2 import Environment, FileSystemLoader
 
 DOCKER = Path(__file__).resolve().parents[1] / "docker"
+TEMPLATES = Environment(loader=FileSystemLoader(DOCKER.parents[1]))
 
 
 def render(template="Dockerfile", optimized=True, code_server=False):
 	doc = SimpleNamespace(
-		apps=[SimpleNamespace(app=name) for name in ("frappe", "fodista", "kds", "other")],
+		apps=[
+			SimpleNamespace(app=name, use_cached=name == "hrms", hash="cached")
+			for name in ("frappe", "fodista", "hrms", "kds", "other")
+		],
 		apply_new_build=optimized,
 		is_code_server_enabled=code_server,
 		get_dependency_version=lambda name, *args: f"{name.upper()}_VERSION=1" if args else "0.12.6",
 	)
-	return Template((DOCKER / template).read_text()).render(doc=doc)
+	return TEMPLATES.get_template(f"press/docker/{template}").render(doc=doc)
 
 
 class TestBenchImage(unittest.TestCase):
@@ -50,6 +54,39 @@ class TestBenchImage(unittest.TestCase):
 						self.assertIn(
 							"target=/home/frappe/frappe-bench/apps/fodista/dashboard/node_modules", image
 						)
+
+	def test_hrms_builds_desk_without_installing_or_building_the_dashboards(self):
+		bench = """
+			source=$1
+			bench() {
+				case "$*" in
+					"get-app $source --skip-assets") test "$YARN_IGNORE_SCRIPTS" = true && echo changed > apps/hrms/yarn.lock ;;
+					"build --app hrms") test ! -e apps/hrms/package.json && touch desk ;;
+					*) return 1 ;;
+				esac
+			}
+		"""
+		for template, source in (
+			("Dockerfile", "file:///home/frappe/context/apps/hrms"),
+			("Dockerfile_Bench_5_2_1", "/home/frappe/context/apps/hrms"),
+		):
+			with self.subTest(template=template), TemporaryDirectory() as tmp:
+				image = render(template)
+				self.assertEqual(image.count("YARN_IGNORE_SCRIPTS=true"), 1)
+				command = image.split("target=/home/frappe/context/apps/hrms", 1)[1]
+				command = command.split("`#stage-apps-hrms`", 1)[0]
+				package = Path(tmp) / "apps/hrms/package.json"
+				package.parent.mkdir(parents=True)
+				manifest = '{"scripts":{"build":"yarn build-pwa && yarn build-roster"}}'
+				package.write_text(manifest)
+				lockfile = package.with_name("yarn.lock")
+				lockfile.write_text("original")
+				subprocess.run(["git", "init", "-q"], cwd=package.parent, check=True)
+				subprocess.run(["git", "add", "package.json", "yarn.lock"], cwd=package.parent, check=True)
+				subprocess.run(["sh", "-ec", bench + command, "sh", source], cwd=tmp, check=True)
+				self.assertTrue((Path(tmp) / "desk").exists())
+				self.assertEqual(package.read_text(), manifest)
+				self.assertEqual(lockfile.read_text(), "original")
 
 	def test_static_export_cleanup_is_in_the_install_layer(self):
 		image = render()
