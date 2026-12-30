@@ -30,6 +30,10 @@ class TestSlaveImage(unittest.TestCase):
 		self.path = Path(directory.name)
 		self.build = object.__new__(DeployCandidateBuild)
 		self.build.name = "test-build"
+		self.build.group = "test-group"
+		group_flag = patch("frappe.get_value", return_value=0)
+		self.group_flag = group_flag.start()
+		self.addCleanup(group_flag.stop)
 		self.build.platform = "x86_64"
 		self.build.includes_anydesk = True
 		self.build.build_directory = directory.name
@@ -51,6 +55,19 @@ class TestSlaveImage(unittest.TestCase):
 		}
 		for files in self.pmf.values():
 			files["repo_path"].mkdir()
+
+	@patch("frappe.render_template", side_effect=render)
+	@patch("frappe.get_single")
+	def test_group_opt_out_skips_console_and_preserves_regular_image(self, settings, _render):
+		self.group_flag.return_value = 1
+		self.build._prepare_slave_image(self.pmf)
+		self.group_flag.assert_called_once_with("Release Group", self.build.group, "exclude_slave_build")
+		settings.assert_not_called()
+		self.assertFalse(self.build._has_slave_image())
+		self.assertFalse((self.path / "apps-slave.txt").exists())
+		self.build._generate_apps_txt()
+		self.assertEqual((self.path / "apps.txt").read_text(), "frappe\nfodista\nai\ndash")
+		self.assertIn("apps/dash", self.build._generate_dockerfile())
 
 	@patch("frappe.logger")
 	@patch("frappe.get_single")
