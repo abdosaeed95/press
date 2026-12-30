@@ -159,6 +159,7 @@ RUN rm .bench.cmd
 RUN --mount=type=cache,target=/home/frappe/.cache,uid=1000,gid=1000 /home/frappe/frappe-bench/env/bin/pip install pycups==2.0.1
 
 # Install other apps
+COPY --chown=frappe:frappe validate_assets.py /tmp/validate_assets.py
 {% for app in doc.apps %}
 {% if app.app != "frappe" %}
 
@@ -167,7 +168,10 @@ RUN git config --global --add safe.directory /home/frappe/context/apps/{{ app.ap
 {% set hrms_source = "/home/frappe/context/apps/hrms" %}
 {% include "press/docker/Dockerfile_hrms" %}
 {% else %}
-RUN --mount=type=cache,target=/home/frappe/.cache,uid=1000,gid=1000 --mount=type=bind,source=apps/{{ app.app }},target=/home/frappe/context/apps/{{ app.app }} bench get-app /home/frappe/context/apps/{{ app.app }} `#stage-apps-{{ app.app }}`
+RUN --mount=type=cache,target=/home/frappe/.cache,uid=1000,gid=1000 --mount=type=bind,source=apps/{{ app.app }},target=/home/frappe/context/apps/{{ app.app }} \
+    bench get-app /home/frappe/context/apps/{{ app.app }} \
+    && env/bin/python /tmp/validate_assets.py --prune-static apps/{{ app.app }} \
+    `#stage-apps-{{ app.app }}`
 {% endif %}
 
 {% endif %}
@@ -185,7 +189,6 @@ CMD ["supervisord"]
 
 # Console mounts a persistent sites volume over the image's sites directory.
 # Preserve app public symlinks, which resolve in both backend and nginx.
-COPY --chown=frappe:frappe validate_assets.py /tmp/validate_assets.py
 RUN mkdir -p /home/frappe/runtime \
   && cp -a sites/assets /home/frappe/runtime/sites-assets \
   && env/bin/python /tmp/validate_assets.py sites/assets /home/frappe/runtime/sites-assets

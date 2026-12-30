@@ -1,6 +1,7 @@
 # Copyright (c) 2026, Frappe and contributors
 # See license.txt
 
+import json
 import subprocess
 import sys
 import unittest
@@ -18,7 +19,7 @@ def render(template="Dockerfile", optimized=True, code_server=False):
 	doc = SimpleNamespace(
 		apps=[
 			SimpleNamespace(app=name, use_cached=name == "hrms", hash="cached")
-			for name in ("frappe", "fodista", "hrms", "kds", "other")
+			for name in ("frappe", "fodista", "hrms", "kds", "dash", "other")
 		],
 		apply_new_build=optimized,
 		is_code_server_enabled=code_server,
@@ -89,27 +90,94 @@ class TestBenchImage(unittest.TestCase):
 				self.assertEqual(lockfile.read_text(), "original")
 
 	def test_static_export_cleanup_is_in_the_install_layer(self):
-		image = render()
-		command = image.split("bench get-app file:///home/frappe/context/apps/kds", 1)[1].split(
-			"`#stage-apps-kds`", 1
-		)[0]
-		self.assertNotIn("RUN ", command)
-		self.assertNotIn("rm -rf apps/other", image)
-		with TemporaryDirectory() as tmp:
-			root = Path(tmp) / "apps/kds"
-			modules = root / "dashboard/node_modules"
-			cache = root / "dashboard/.next"
-			export = root / "kds/public/dashboard/_next/static"
-			modules.mkdir(parents=True)
-			cache.mkdir()
-			shell = "true " + " ".join(command.replace("\\", "").split())
-			subprocess.run(["sh", "-ec", shell], cwd=tmp, check=True)
-			self.assertTrue(modules.exists())
-			export.mkdir(parents=True)
-			subprocess.run(["sh", "-ec", shell], cwd=tmp, check=True)
-			self.assertTrue(export.exists())
-			self.assertFalse(modules.exists())
-			self.assertFalse(cache.exists())
+		for template in ("Dockerfile", "Dockerfile_Bench_5_2_1"):
+			image = render(template)
+			for app in ("dash", "kds", "other"):
+				stage = image.split(f"`#stage-apps-{app}`", 1)[0].rsplit("RUN ", 1)[1]
+				self.assertIn(f"/context/apps/{app} ", stage)
+				self.assertIn(f"&& env/bin/python /tmp/validate_assets.py --prune-static apps/{app}", stage)
+
+
+class TestStaticBuild(unittest.TestCase):
+	def setUp(self):
+		tmp = TemporaryDirectory()
+		self.addCleanup(tmp.cleanup)
+		self.app = Path(tmp.name) / "example"
+		self.project = self.app / "client"
+		self.modules = self.project / "node_modules"
+		self.modules.mkdir(parents=True)
+		(self.app / "node_modules").mkdir()
+		self.package = self.project / "package.json"
+		self.package.write_text("{}")
+		self.public = self.app / "example/public/client"
+		self.public.mkdir(parents=True)
+		self.entry = self.public / "index.html"
+		self.entry.write_text("<html></html>")
+
+	def prune(self):
+		subprocess.run(
+			[sys.executable, DOCKER / "validate_assets.py", "--prune-static", self.app], check=True
+		)
+		self.assertTrue((self.app / "node_modules").exists())
+
+	def test_next_requires_completed_export_and_keeps_published_files(self):
+		cache = self.project / ".next"
+		cache.mkdir()
+		detail = cache / "export-detail.json"
+		(self.public / "_next/static").mkdir(parents=True)
+		chunk = self.public / "_next/static/client.js"
+		chunk.write_text("loaded()")
+		detail.write_text('{"success": false}')
+		self.prune()
+		self.assertTrue(self.modules.exists())
+		detail.write_text('{"success": true}')
+		self.entry.unlink()
+		self.prune()
+		self.assertTrue(self.modules.exists())
+		self.entry.write_text("export")
+		(cache / "standalone").mkdir()
+		self.prune()
+		self.assertTrue(self.modules.exists())
+		(cache / "standalone").rmdir()
+		chunk.write_text("")
+		self.prune()
+		self.assertTrue(self.modules.exists())
+		chunk.write_text("loaded()")
+		self.prune()
+		self.assertFalse(self.modules.exists())
+		self.assertFalse(cache.exists())
+		self.assertEqual(self.entry.read_text(), "export")
+		self.assertTrue((self.public / "_next/static").exists())
+
+	def test_vite_requires_matching_public_base_and_no_server(self):
+		(self.public / "assets").mkdir()
+		(self.public / "assets/client.js").write_text("loaded()")
+		for build in (
+			"vite build --base=/assets/other/client/",
+			"vite build --ssr --base=/assets/example/client/",
+		):
+			self.package.write_text(json.dumps({"scripts": {"build": build}}))
+			self.prune()
+			self.assertTrue(self.modules.exists())
+		self.package.write_text(
+			'{"scripts":{"build":"vite build --base=/assets/example/client/","start":"node server.js"}}'
+		)
+		self.prune()
+		self.assertTrue(self.modules.exists())
+		self.package.write_text('{"scripts":{"build":"vite build --base=/assets/example/client/"}}')
+		self.prune()
+		self.assertFalse(self.modules.exists())
+		self.assertTrue(self.entry.exists())
+
+	def test_linked_project_is_untouched(self):
+		(self.public / "assets").mkdir()
+		(self.public / "assets/main.js").write_text("loaded()")
+		self.package.write_text('{"scripts":{"build":"vite build --base=/assets/example/client/"}}')
+		shared = self.app.parent / "shared"
+		self.project.rename(shared)
+		self.project.symlink_to(shared)
+		self.prune()
+		self.assertTrue(self.modules.is_dir())
 
 
 class TestAssetValidation(unittest.TestCase):
@@ -145,6 +213,13 @@ class TestAssetValidation(unittest.TestCase):
 
 	def test_valid_public_link_and_backend_only_app(self):
 		self.check_build()
+
+	def test_missing_chunk_in_another_frontend(self):
+		client = self.public / "client"
+		(client / "assets").mkdir(parents=True)
+		(client / "assets/main.js").write_text("loaded()")
+		(client / "index.html").write_text('<script src="./assets/missing.js"></script>')
+		self.check_build("client/assets/missing.js")
 
 	def test_nested_dangling_link(self):
 		(self.public / "icon").symlink_to("missing.svg")

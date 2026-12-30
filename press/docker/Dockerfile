@@ -252,6 +252,7 @@ COPY --chown=frappe:frappe .vimrc /home/frappe/.vimrc
 COPY --chown=frappe:frappe common_site_config.json /home/frappe/frappe-bench/sites/common_site_config.json
 
 # Install other apps
+COPY --chown=frappe:frappe validate_assets.py /tmp/validate_assets.py
 {% for app in doc.apps %}
 {% if app.app != "frappe" %}
 
@@ -305,11 +306,7 @@ RUN git config --global --add safe.directory /home/frappe/context/apps/{{ app.ap
       {% if app.use_cached %}
       --cache-key {{ app.hash }} {% if doc.compress_app_cache %}--compress-artifacts{% endif %} \
       {% endif %} \
-      {% if app.app in ["kds", "qr_menu", "smart_shelf", "linkly", "cx"] %}
-      && if [ -d apps/{{ app.app }}/{{ app.app }}/public/dashboard/_next/static ]; then \
-        rm -rf apps/{{ app.app }}/dashboard/node_modules apps/{{ app.app }}/dashboard/.next; \
-      fi && true \
-      {% endif %}
+      && env/bin/python /tmp/validate_assets.py --prune-static apps/{{ app.app }} \
       `#stage-apps-{{ app.app }}`
   {% endif %}
 
@@ -361,7 +358,6 @@ COPY --chown=frappe:frappe apps/{{ app.app }}/dashboard /home/frappe/frappe-benc
 
 # Console mounts a persistent sites volume over the image's sites directory.
 # Preserve app public symlinks, which resolve in both backend and nginx.
-COPY --chown=frappe:frappe validate_assets.py /tmp/validate_assets.py
 RUN mkdir -p /home/frappe/runtime \
   && cp -a sites/assets /home/frappe/runtime/sites-assets \
   && env/bin/python /tmp/validate_assets.py sites/assets /home/frappe/runtime/sites-assets
