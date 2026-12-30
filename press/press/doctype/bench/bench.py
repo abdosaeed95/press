@@ -220,16 +220,10 @@ class Bench(Document):
 		if group and group.bench_config:
 			bench_config.update(json.loads(group.bench_config))
 
-		# Preserve explicit operator settings. Agent verifies the policy before replacing a container.
-		if (
-			group
-			and not group.public
-			and not group.central_bench
-			and self.build
-			and "cli_sandbox" not in bench_config
-			and bench_config.get("single_container") is True
-			and bench_config.get("docker_image")
-			and frappe.db.get_value(
+		# A group override must not attach sandbox services to a different image.
+		build = None
+		if self.build and bench_config.get("docker_image"):
+			build = frappe.db.get_value(
 				"Deploy Candidate Build",
 				{
 					"name": self.build,
@@ -238,10 +232,34 @@ class Bench(Document):
 					"status": "Success",
 					"docker_image": bench_config["docker_image"],
 				},
-				"includes_anydesk",
+				["name", "includes_anydesk"],
+				as_dict=True,
 			)
+
+		# Preserve explicit operator settings. Agent verifies the policy before replacing a container.
+		if (
+			group
+			and not group.public
+			and not group.central_bench
+			and build
+			and build.includes_anydesk
+			and "cli_sandbox" not in bench_config
+			and bench_config.get("single_container") is True
 		):
 			bench_config["cli_sandbox"] = True
+
+		# The read-only bridge grants no additional container privileges.
+		bench_config["shared_shell"] = bool(
+			build
+			and bench_config.get("cli_sandbox", True) is True
+			and any(
+				app.app == "ai"
+				and app.source
+				and frappe.db.get_value("App Source", app.source, "repository_url")
+				== "https://github.com/divic-tech/ai"
+				for app in self.apps
+			)
+		)
 
 		# Group overrides cannot enable a service missing from the image.
 		bench_config["is_code_server_enabled"] = bool(

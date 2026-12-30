@@ -1694,6 +1694,7 @@ class Server(BaseServer):
 		self_hosted_mariadb_server: DF.Data | None
 		self_hosted_server_domain: DF.Data | None
 		set_bench_memory_limits: DF.Check
+		shared_shell_status: DF.Literal["", "Ready", "Failed", "Stopped"]
 		skip_scheduled_backups: DF.Check
 		ssh_port: DF.Int
 		ssh_user: DF.Data | None
@@ -1895,6 +1896,8 @@ class Server(BaseServer):
 			self.status = "Broken"
 			log_error("Server Setup Exception", server=self.as_dict())
 		self.save()
+		if self.status == "Active" and frappe.db.get_single_value("Press Settings", "enable_shared_shell"):
+			frappe.enqueue("press.integrations.shared_shell.reconcile", enqueue_after_commit=True)
 
 	def get_proxy_ip(self):
 		"""In case of standalone setup proxy will not required"""

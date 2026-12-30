@@ -1,0 +1,38 @@
+[Unit]
+Description=Shared offline shell microVM
+After=local-fs.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+User=press-shell
+SupplementaryGroups=kvm
+RootDirectory=/var/lib/press-shell/root
+RootDirectoryStartOnly=yes
+ExecStartPre=-+/usr/bin/unlink /var/lib/press-shell/root/bridge/shell.sock
+MountAPIVFS=yes
+PrivateDevices=yes
+BindPaths=/dev/kvm
+DeviceAllow=/dev/kvm rw
+PrivateNetwork=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes
+ReadWritePaths=/var/lib/press-shell/root/bridge
+UMask=0000
+MemoryMax=2560M
+CPUQuota=200%
+TasksMax=32
+LimitCORE=0
+ExecStart=/firecracker --level Error --no-api --enable-pci --config-file vm.json
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

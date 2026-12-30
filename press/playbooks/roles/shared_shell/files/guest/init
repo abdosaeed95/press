@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+mkdir -p /dev /proc /sys /tmp /run
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t cgroup2 none /sys/fs/cgroup
+modprobe virtio_pci
+modprobe vmw_vsock_virtio_transport
+# Bubblewrap needs a real mount as its parent root to pivot into each job.
+mkdir /guest
+mount -t tmpfs -o size=512m tmpfs /guest
+mkdir /guest/dev /guest/sys /guest/proc /guest/run
+mkdir -m 1777 /guest/tmp
+cp -a /bin /lib /lib64 /sbin /usr /worker.py /filter.bpf /guest/
+exec switch_root /guest /usr/bin/python3 -I -B /worker.py

@@ -70,6 +70,7 @@ class PressSettings(Document):
 		enable_app_grouping: DF.Check
 		enable_email_pre_verification: DF.Check
 		enable_google_oauth: DF.Check
+		enable_shared_shell: DF.Check
 		enable_site_pooling: DF.Check
 		enable_spam_check: DF.Check
 		enforce_storage_limits: DF.Check
@@ -137,6 +138,7 @@ class PressSettings(Document):
 		send_email_notifications: DF.Check
 		send_telegram_notifications: DF.Check
 		servers_using_alternative_http_port_for_communication: DF.SmallText | None
+		shared_shell_pilot: DF.Link | None
 		spaces_domain: DF.Link | None
 		spamd_api_key: DF.Data | None
 		spamd_api_secret: DF.Password | None
@@ -196,6 +198,10 @@ class PressSettings(Document):
 
 		if self.minimum_rebuild_memory < 2:
 			frappe.throw("Minimum rebuild memory needs to be 2 GB or more.")
+
+	def on_update(self):
+		if self.has_value_changed("enable_shared_shell") or self.has_value_changed("shared_shell_pilot"):
+			frappe.enqueue("press.integrations.shared_shell.reconcile", enqueue_after_commit=True)
 
 	@frappe.whitelist()
 	def create_stripe_webhook(self):
