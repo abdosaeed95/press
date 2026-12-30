@@ -32,6 +32,18 @@ class TestDockerBuildOutputParser(unittest.TestCase):
 
 		self.assertFalse(parser.steps)
 
+	def test_slave_output_does_not_change_the_primary_digest_or_step(self):
+		step = SimpleNamespace(stage_slug="pre", step_slug="python")
+		parser = self.get_parser([step])
+		parser._parse_line("#8 [builder 8/40] RUN echo ready `#stage-pre-python`")
+		parser._parse_line("#0 writing image sha256:primary done")
+		parser._parse_line("[slave] #8 DONE 5.0s")
+		parser._parse_line("[slave] #0 writing image sha256:secondary done")
+		parser._parse_line("[slave] #8 ERROR: secondary build failed")
+		self.assertEqual(parser.dc.docker_image_id, "primary")
+		self.assertEqual(step.output, "")
+		self.assertIn("secondary build failed", parser.error_lines[-1])
+
 
 if __name__ == "__main__":
 	unittest.main()

@@ -13,6 +13,7 @@ import subprocess
 import tarfile
 import tempfile
 import typing
+from copy import copy
 from datetime import datetime, timedelta
 from enum import Enum
 from functools import cached_property
@@ -345,14 +346,17 @@ class DeployCandidateBuild(Document):
 			)
 		return False
 
-	def _generate_dockerfile(self):
-		dockerfile = os.path.join(self.build_directory, "Dockerfile")
+	def _generate_dockerfile(self, *, slave_candidate: DeployCandidate | None = None):
+		candidate = slave_candidate or self.candidate
+		dockerfile = os.path.join(
+			self.build_directory, "Dockerfile.slave" if slave_candidate else "Dockerfile"
+		)
 		with open(dockerfile, "w") as f:
 			dockerfile_template = "press/docker/Dockerfile"
 			is_distutils_supported = True
 			requires_version_based_get_pip = False
 
-			for d in self.candidate.dependencies:
+			for d in candidate.dependencies:
 				if d.dependency == "PYTHON_VERSION":
 					is_distutils_supported = self.check_distutils_support(d.version)
 					requires_version_based_get_pip = self.check_get_pip_url_support(d.version)
@@ -364,11 +368,13 @@ class DeployCandidateBuild(Document):
 			content = frappe.render_template(
 				dockerfile_template,
 				{
-					"doc": self.candidate,
+					"doc": candidate,
+					"slave_image": bool(slave_candidate),
 					"remove_distutils": not is_distutils_supported,
 					"requires_version_based_get_pip": requires_version_based_get_pip,
 					"is_arm_build": self.platform == "arm64",
-					"includes_anydesk": self.includes_anydesk,
+					"includes_anydesk": self.includes_anydesk
+					and (not slave_candidate or any(app.app == "ai" for app in candidate.apps)),
 				},
 				is_path=True,
 			)
@@ -385,10 +391,10 @@ class DeployCandidateBuild(Document):
 			)
 			f.write(content)
 
-	def _generate_apps_txt(self):
-		apps_txt = os.path.join(self.build_directory, "apps.txt")
+	def _generate_apps_txt(self, *, slave_candidate: DeployCandidate | None = None):
+		apps_txt = os.path.join(self.build_directory, "apps-slave.txt" if slave_candidate else "apps.txt")
 		with open(apps_txt, "w") as f:
-			content = "\n".join([app.app_name for app in self.candidate.apps])
+			content = "\n".join(app.app_name for app in (slave_candidate or self.candidate).apps)
 			f.write(content)
 
 	def _copy_config_files(self):
@@ -866,6 +872,43 @@ class DeployCandidateBuild(Document):
 
 		os.mkdir(self.build_directory)
 
+	def _prepare_slave_image(self, pmf):
+		apps = [app.app_name for app in self.candidate.apps if app.app != "frappe"]
+		try:
+			excluded = frappe.get_single("Console Integration Settings").get_slave_excluded_apps(apps)
+		except Exception as exc:
+			# The regular image must remain buildable during Console outages.
+			frappe.logger().warning(
+				"Skipping slave image for %s: Console lookup failed (%s)", self.name, type(exc).__name__
+			)
+			return
+
+		if not excluded:
+			return
+
+		# Start from the group's packages, before adding app-specific apt dependencies.
+		slave = copy(self.candidate)
+		slave.apps = [
+			app for app in self.candidate.apps if app.app == "frappe" or app.app_name not in excluded
+		]
+		slave_files = {app.app: pmf[app.app] for app in slave.apps}
+		try:
+			PreBuildValidations(slave, slave_files)._validate_required_apps()
+		except Exception as exc:
+			frappe.logger().warning("Skipping slave image for %s: %s", self.name, exc)
+			return
+
+		slave.packages = self.candidate.packages.copy()
+		slave._update_packages(slave_files)
+		slave._set_additional_packages()
+		self._generate_dockerfile(slave_candidate=slave)
+		self._generate_apps_txt(slave_candidate=slave)
+
+	def _has_slave_image(self) -> bool:
+		return bool(
+			self.build_directory and os.path.isfile(os.path.join(self.build_directory, "Dockerfile.slave"))
+		)
+
 	def _prepare_build_context(self):
 		repo_path_map = self._clone_repositories()
 		pmf = get_package_manager_files(repo_path_map)
@@ -876,12 +919,13 @@ class DeployCandidateBuild(Document):
 		file, _update_packages() needs to run after the repos
 		have been cloned.
 		"""
-		self.candidate._update_packages(pmf)
 		self.includes_anydesk = self._includes_anydesk(pmf)
+		self.candidate._set_container_mounts()
+		self._prepare_slave_image(pmf)
 
 		# Set props used when generating the Dockerfile
+		self.candidate._update_packages(pmf)
 		self.candidate._set_additional_packages()
-		self.candidate._set_container_mounts()
 
 		# Dockerfile generation
 		dockerfile = self._generate_dockerfile()
@@ -1065,19 +1109,24 @@ class DeployCandidateBuild(Document):
 		"""All registry pushes require the BuildKit compression exporter."""
 		return not self.no_push or bool(self.candidate.apply_new_build)
 
-	def _local_image_name(self) -> str:
-		return f"{self.docker_image_repository}:{self.docker_image_tag}"
+	def _local_image_name(self, *, slave=False) -> str:
+		return f"{self.docker_image_repository}:{self.docker_image_tag}" + ("-slave" if slave else "")
 
 	def _get_local_build_command(
 		self,
 		apply_new_build: bool,
 		metadata_file: str | None = None,
+		*,
+		slave=False,
 	) -> list[str]:
 		platform = "linux/arm64" if self.platform == "arm64" else "linux/amd64"
 		command = ["docker", "buildx", "build"]
 		if apply_new_build:
 			command.extend(["--builder", LOCAL_BUILDX_BUILDER])
-		command.extend(["--platform", platform, "-t", self._local_image_name()])
+		image = self._local_image_name(slave=slave)
+		command.extend(["--platform", platform, "-t", image])
+		if slave:
+			command.extend(["-f", os.path.join(self.build_directory, "Dockerfile.slave")])
 
 		if metadata_file:
 			command.extend(["--metadata-file", metadata_file])
@@ -1090,7 +1139,7 @@ class DeployCandidateBuild(Document):
 			output = ",".join(
 				[
 					"type=image",
-					f"name={self._local_image_name()}",
+					f"name={image}",
 					"push=true",
 					"compression=zstd",
 					"compression-level=22",
@@ -1117,15 +1166,19 @@ class DeployCandidateBuild(Document):
 		if return_code := process.wait():
 			raise subprocess.CalledProcessError(return_code, command)
 
-	def _build_local_image(self, environment: dict, apply_new_build: bool):
+	def _build_local_image(self, environment: dict, apply_new_build: bool, *, slave=False):
 		metadata_file = None
 		if apply_new_build:
 			file_descriptor, metadata_file = tempfile.mkstemp(suffix=".metadata.json")
 			os.close(file_descriptor)
 
 		try:
-			command = self._get_local_build_command(apply_new_build, metadata_file)
-			self.build_output_parser.parse_and_update(self._run_local_command(command, environment))
+			command = self._get_local_build_command(apply_new_build, metadata_file, slave=slave)
+			output = self._run_local_command(command, environment)
+			# BuildKit restarts step numbering for the second Dockerfile.
+			self.build_output_parser.parse_and_update(
+				(f"[slave] {line}" for line in output) if slave else output
+			)
 			if not metadata_file:
 				return None
 
@@ -1134,7 +1187,8 @@ class DeployCandidateBuild(Document):
 			if not digest:
 				raise RuntimeError("BuildKit did not return an image digest")
 
-			self.build_output_parser.parse_and_update([f"#0 writing image {digest} done\n"])
+			if not slave:
+				self.build_output_parser.parse_and_update([f"#0 writing image {digest} done\n"])
 			if not self.no_push:
 				subprocess.run(
 					[
@@ -1142,7 +1196,7 @@ class DeployCandidateBuild(Document):
 						"buildx",
 						"imagetools",
 						"inspect",
-						f"{self._local_image_name()}@{digest}",
+						f"{self._local_image_name(slave=slave)}@{digest}",
 					],
 					check=True,
 					capture_output=True,
@@ -1155,11 +1209,14 @@ class DeployCandidateBuild(Document):
 			if metadata_file:
 				os.remove(metadata_file)
 
-	def _record_local_push(self, digest: str):
+	def _record_local_push(self, digest: str, slave_digest: str | None = None):
+		pushed = [{"id": self._local_image_name(), "status": "Pushed", "progress": digest}]
+		if slave_digest:
+			pushed.append(
+				{"id": self._local_image_name(slave=True), "status": "Pushed", "progress": slave_digest}
+			)
 		self.upload_step_updater.start()
-		self.upload_step_updater.process(
-			[{"id": self._local_image_name(), "status": "Pushed", "progress": digest}]
-		)
+		self.upload_step_updater.process(pushed)
 		self.upload_step_updater.end("Success")
 
 	def _run_local_build(self):
@@ -1175,8 +1232,11 @@ class DeployCandidateBuild(Document):
 				self._ensure_local_buildx_builder(environment)
 
 			image_digest = self._build_local_image(environment, apply_new_build)
+			slave_digest = None
+			if self._has_slave_image():
+				slave_digest = self._build_local_image(environment, apply_new_build, slave=True)
 			if not self.no_push:
-				self._record_local_push(image_digest)
+				self._record_local_push(image_digest, slave_digest)
 		finally:
 			docker_config.cleanup()
 
@@ -1195,6 +1255,7 @@ class DeployCandidateBuild(Document):
 			"filename": context_filename,
 			"image_repository": self.docker_image_repository,
 			"image_tag": self.docker_image_tag,
+			"build_slave_image": self._has_slave_image(),
 			"registry": {
 				"url": settings.docker_registry_url,
 				"username": settings.docker_registry_username,

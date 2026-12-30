@@ -90,7 +90,8 @@ class DockerBuildOutputParser:
 		self._append_error_line(escaped_line)
 
 		stripped_line = escaped_line.strip()
-		if not stripped_line:
+		# The second Dockerfile has its own step numbers and digest.
+		if not stripped_line or stripped_line.startswith("[slave] "):
 			return
 
 		# Separate step index from line
