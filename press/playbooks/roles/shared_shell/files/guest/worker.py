@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 CGROUP = Path("/sys/fs/cgroup")
+COMMAND_TIMEOUT = 60
 
 
 def run(command):
@@ -52,7 +53,7 @@ def run(command):
 			"--",
 			"/usr/bin/prlimit",
 			"--as=536870912",
-			"--cpu=5",
+			f"--cpu={COMMAND_TIMEOUT}",
 			"--nproc=12",
 			"--nofile=64",
 			"--core=0",
@@ -68,7 +69,7 @@ def run(command):
 			stderr=subprocess.STDOUT,
 			pass_fds=(policy.fileno(),),
 			cwd="/",
-			timeout=10,
+			timeout=COMMAND_TIMEOUT,
 			env={"HOME": "/tmp", "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
 		)
 		output.seek(0)

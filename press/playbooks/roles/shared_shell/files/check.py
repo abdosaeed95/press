@@ -11,6 +11,8 @@ with socket.socket(socket.AF_UNIX) as client:
 	with client.makefile("rb") as reader:
 		if not reader.readline(64).startswith(b"OK "):
 			sys.exit("Shell VM did not accept a connection")
+		# Both workers may be busy, with up to four more commands in the queue.
+		client.settimeout(3 * (60 + 5))
 		client.sendall(b'"printf ready"\n')
 		if json.loads(reader.readline(512)) != {"exit_code": 0, "output": "ready", "truncated": False}:
 			sys.exit("The isolated shell check failed")
