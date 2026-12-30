@@ -1,0 +1,9 @@
+# Skip the PWA and roster postinstall and avoid restoring them from Bench's app cache.
+# Frappe builds Desk bundles but skips the extra yarn build when package.json is absent.
+RUN --mount=type=cache,sharing=locked,target=/home/frappe/.cache,uid=1000,gid=1000 \
+    --mount=type=bind,source=apps/hrms,target=/home/frappe/context/apps/hrms \
+    YARN_IGNORE_SCRIPTS=true bench get-app {{ hrms_source }} --skip-assets \
+    && rm apps/hrms/package.json \
+    && bench build --app hrms \
+    && git -C apps/hrms restore -- package.json yarn.lock \
+    `#stage-apps-hrms`

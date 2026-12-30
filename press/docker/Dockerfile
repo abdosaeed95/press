@@ -294,6 +294,9 @@ RUN git config --global --add safe.directory /home/frappe/context/apps/{{ app.ap
       && bench build --app {{ app.app }} \
       `#stage-apps-Build-{{ app.app }}`
   {% endif %}
+  {% elif app.app == "hrms" %}
+  {% set hrms_source = "file:///home/frappe/context/apps/hrms" %}
+  {% include "press/docker/Dockerfile_hrms" %}
   {% else %}
 
   RUN --mount=type=cache,sharing=locked,target=/home/frappe/.cache,uid=1000,gid=1000 \
