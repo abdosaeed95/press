@@ -873,6 +873,9 @@ class DeployCandidateBuild(Document):
 		os.mkdir(self.build_directory)
 
 	def _prepare_slave_image(self, pmf):
+		if frappe.get_value("Release Group", self.group, "exclude_slave_build"):
+			return
+
 		apps = [app.app_name for app in self.candidate.apps if app.app != "frappe"]
 		try:
 			excluded = frappe.get_single("Console Integration Settings").get_slave_excluded_apps(apps)

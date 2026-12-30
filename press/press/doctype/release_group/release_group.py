@@ -93,6 +93,7 @@ class ReleaseGroup(Document, TagHelpers):
 		dependencies: DF.Table[ReleaseGroupDependency]
 		enabled: DF.Check
 		environment_variables: DF.Table[ReleaseGroupVariable]
+		exclude_slave_build: DF.Check
 		gunicorn_threads_per_worker: DF.Int
 		is_code_server_enabled: DF.Check
 		is_push_to_deploy_enabled: DF.Check
