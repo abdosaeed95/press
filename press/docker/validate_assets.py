@@ -4,13 +4,15 @@
 """Check the final bench and Console asset trees before Docker exports the image."""
 
 import json
+import shutil
 import subprocess
 import sys
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urljoin, urlsplit
 
-DASHBOARDS = {"fodista", "kds", "qr_menu", "smart_shelf", "linkly", "cx"}
+# These entry points are mandatory even if the entire export is missing.
+REQUIRED_DASHBOARDS = {"fodista", "kds", "qr_menu", "smart_shelf", "linkly", "cx"}
 
 
 def check_file(root, source, url):
@@ -40,6 +42,62 @@ class DashboardParser(HTMLParser):
 				check_file(self.root, self.page, unquote(urlsplit(url).path))
 
 
+def has_bundle(directory):
+	return not directory.is_symlink() and any(
+		chunk.is_file() and not chunk.is_symlink() and chunk.stat().st_size
+		for chunk in directory.rglob("*.js")
+	)
+
+
+def static_build_dirs(project, output, app_name):
+	"""Only a completed static export can run without its frontend build tools."""
+	modules = project / "node_modules"
+	next_dir = project / ".next"
+	detail = next_dir / "export-detail.json"
+	if next_dir.exists():
+		if next_dir.is_symlink() or (next_dir / "standalone").exists() or not detail.is_file():
+			return ()
+		if has_bundle(output / "_next/static") and json.loads(detail.read_text()).get("success") is True:
+			return next_dir, modules
+		return ()
+
+	scripts = json.loads((project / "package.json").read_text()).get("scripts", {})
+	build = scripts.get("build", "")
+	if (
+		"vite build" in build
+		and f"/assets/{app_name}/{output.name}/" in build
+		and "--ssr" not in build
+		and not {"start", "serve:ssr", "build:ssr"}.intersection(scripts)
+		and has_bundle(output / "assets")
+	):
+		return (modules,)
+	return ()
+
+
+def prune_static(app):
+	"""Remove nested build tools in the get-app layer. Keep app-level runtime dependencies."""
+	public = app / app.name / "public"
+	if not public.is_dir() or public.resolve() != public.absolute():
+		return
+
+	for output in public.iterdir():
+		project = app / output.name
+		entry = output / "index.html"
+		if (
+			project.is_symlink()
+			or output.is_symlink()
+			or not entry.is_file()
+			or not (project / "package.json").is_file()
+		):
+			continue
+		for path in static_build_dirs(project, output, app.name):
+			if not entry.stat().st_size:
+				sys.exit(f"Empty static export: {entry}")
+			if path.is_dir() and not path.is_symlink():
+				shutil.rmtree(path)
+				print(f"Removed build directory {path}")
+
+
 def check_manifests(root):
 	for name in ("assets.json", "assets-rtl.json"):
 		manifest = root / name
@@ -64,9 +122,15 @@ def validate(root):
 		if (Path("apps") / app / app / "public").is_dir() and not (root / app).is_dir():
 			sys.exit(f"Missing public assets: {root / app}")
 		dashboard = root / app / "dashboard"
-		if app in DASHBOARDS:
+		if app in REQUIRED_DASHBOARDS or (dashboard / "_next/static").is_dir():
 			check_file(root, app, f"/assets/{app}/dashboard/index.html")
-		for page in dashboard.rglob("*.html"):
+		pages = list(dashboard.rglob("*.html"))
+		for entry in (root / app).glob("*/index.html"):
+			if entry.parent != dashboard and (
+				has_bundle(entry.parent / "assets") or has_bundle(entry.parent / "_next/static")
+			):
+				pages.append(entry)
+		for page in pages:
 			parser = DashboardParser(root, page)
 			parser.feed(page.read_text(encoding="utf-8"))
 			parser.close()
@@ -75,5 +139,8 @@ def validate(root):
 
 
 if __name__ == "__main__":
-	for directory in sys.argv[1:]:
-		validate(Path(directory))
+	if sys.argv[1:2] == ["--prune-static"]:
+		prune_static(Path(sys.argv[2]))
+	else:
+		for directory in sys.argv[1:]:
+			validate(Path(directory))
