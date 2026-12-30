@@ -332,7 +332,7 @@ RUN --mount=type=bind,source=app_updates/{{ app.app }},target=/home/frappe/conte
 
 
 COPY --chown=frappe:frappe config /home/frappe/frappe-bench/config
-COPY --chown=frappe:frappe apps.txt /home/frappe/frappe-bench/sites/apps.txt
+COPY --chown=frappe:frappe {{ "apps-slave.txt" if slave_image else "apps.txt" }} /home/frappe/frappe-bench/sites/apps.txt
 
 # Create custom mounts
 {% for m in doc.container_mounts %}
