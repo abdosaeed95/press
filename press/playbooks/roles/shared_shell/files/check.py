@@ -14,7 +14,7 @@ def check(command, *, with_reads=False):
 			if not reader.readline(64).startswith(b"OK "):
 				sys.exit("Shell VM did not accept a connection")
 			# Both workers may be busy, with up to four more commands in the queue.
-			client.settimeout(3 * (60 + 5))
+			client.settimeout(3 * (180 + 5))
 			payload = {"read_command": command} if with_reads else command
 			client.sendall(json.dumps(payload).encode() + b"\n")
 			if with_reads:
