@@ -10,6 +10,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     rm -rf /var/lib/apt/lists/* /usr/share/doc /usr/share/man /usr/share/locale
 COPY build.py .
 RUN python3 build.py
+COPY instance_api.py /usr/lib/python3/dist-packages/instance_api.py
 COPY init worker.py /
 RUN chmod 0755 /init && cd / && \
     find bin etc init filter.bpf lib lib64 sbin usr worker.py -xdev ! -path "etc/hosts" ! -path "etc/resolv.conf" ! -path "etc/hostname" -print0 > /build/files && \

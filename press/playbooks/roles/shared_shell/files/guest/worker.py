@@ -13,7 +13,47 @@ CGROUP = Path("/sys/fs/cgroup")
 COMMAND_TIMEOUT = 60
 
 
-def run(command):
+def read_line(connection, deadline, limit):
+	line = bytearray()
+	while not line.endswith(b"\n"):
+		connection.settimeout(max(0, deadline - time.monotonic()))
+		chunk = connection.recv(limit + 1 - len(line))
+		if not chunk or len(chunk) + len(line) > limit:
+			return None
+		line.extend(chunk)
+	return line
+
+
+def run_with_reads(args, command, connection, options):
+	# The job inherits only a private message channel. The worker owns the vsock connection.
+	deadline = time.monotonic() + COMMAND_TIMEOUT
+	relay, child = socket.socketpair(type=socket.SOCK_SEQPACKET)
+	with relay, child:
+		script = "exec 3<&0 </dev/null\n" + command
+		with subprocess.Popen([*args, "-c", script], stdin=child, **options) as process:
+			child.close()
+			try:
+				while True:
+					relay.settimeout(max(0, deadline - time.monotonic()))
+					request = relay.recv(8193)
+					if not request:
+						break
+					if len(request) > 8192 or time.monotonic() >= deadline:
+						return None
+					connection.settimeout(2)
+					connection.sendall(json.dumps({"instance_get": json.loads(request)}).encode() + b"\n")
+					response = read_line(connection, deadline, 100000)
+					if not response:
+						return None
+					relay.settimeout(max(0, deadline - time.monotonic()))
+					relay.send(response)
+				return process.wait(timeout=max(0, deadline - time.monotonic()))
+			finally:
+				if process.poll() is None:
+					process.kill()
+
+
+def run(command, connection=None):
 	with open("/filter.bpf", "rb") as policy, tempfile.TemporaryFile() as output:
 		args = [
 			"/usr/bin/bwrap",
@@ -60,44 +100,47 @@ def run(command):
 			"--fsize=65536",
 			"--",
 			"/bin/sh",
-			"-s",
 		]
-		result = subprocess.run(
-			args,
-			input=command.encode(),
-			stdout=output,
-			stderr=subprocess.STDOUT,
-			pass_fds=(policy.fileno(),),
-			cwd="/",
-			timeout=COMMAND_TIMEOUT,
-			env={"HOME": "/tmp", "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
-		)
+		options = {
+			"stdout": output,
+			"stderr": subprocess.STDOUT,
+			"pass_fds": (policy.fileno(),),
+			"cwd": "/",
+			"env": {"HOME": "/tmp", "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
+		}
+		if connection is None:
+			exit_code = subprocess.run(
+				[*args, "-s"], input=command.encode(), timeout=COMMAND_TIMEOUT, **options
+			).returncode
+		else:
+			exit_code = run_with_reads(args, command, connection, options)
+			if exit_code is None:
+				return {"timeout": True}
 		output.seek(0)
 		data = output.read(16385)
 		return {
-			"exit_code": result.returncode,
+			"exit_code": exit_code,
 			"output": data[:16384].decode(errors="replace"),
 			"truncated": len(data) > 16384,
 		}
 
 
 def serve(connection):
-	deadline = time.monotonic() + 2
-	line = bytearray()
-	while not line.endswith(b"\n"):
-		connection.settimeout(max(0, deadline - time.monotonic()))
-		chunk = connection.recv(32769 - len(line))
-		if not chunk or len(chunk) + len(line) > 32768:
-			return
-		line.extend(chunk)
+	line = read_line(connection, time.monotonic() + 2, 32768)
+	if not line:
+		return
 	command = json.loads(line)
+	with_reads = isinstance(command, dict) and set(command) == {"read_command"}
+	if with_reads:
+		command = command["read_command"]
 	if not isinstance(command, str) or not 0 < len(command) <= 4096 or "\0" in command:
 		return
 	connection.settimeout(2)
 	try:
-		result = run(command)
-	except subprocess.TimeoutExpired:
+		result = run(command, connection if with_reads else None)
+	except (subprocess.TimeoutExpired, TimeoutError):
 		result = {"timeout": True}
+	connection.settimeout(2)
 	connection.sendall(json.dumps(result).encode() + b"\n")
 
 
