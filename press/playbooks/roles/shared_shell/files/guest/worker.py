@@ -11,6 +11,7 @@ from pathlib import Path
 
 CGROUP = Path("/sys/fs/cgroup")
 COMMAND_TIMEOUT = 60
+INSTANCE_READ_TIMEOUT = 180
 
 
 def read_line(connection, deadline, limit):
@@ -26,7 +27,7 @@ def read_line(connection, deadline, limit):
 
 def run_with_reads(args, command, connection, options):
 	# The job inherits only a private message channel. The worker owns the vsock connection.
-	deadline = time.monotonic() + COMMAND_TIMEOUT
+	deadline = time.monotonic() + INSTANCE_READ_TIMEOUT
 	relay, child = socket.socketpair(type=socket.SOCK_SEQPACKET)
 	with relay, child:
 		script = "exec 3<&0 </dev/null\n" + command
