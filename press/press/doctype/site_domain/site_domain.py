@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import ClassVar
 
 import frappe
 import rq
+from frappe import _
 from frappe.model.document import Document
+from frappe.utils import cint
 
 from press.agent import Agent
 from press.api.site import check_dns_cname_a
@@ -39,6 +42,8 @@ class SiteDomain(Document):
 		cloudflare_ssl_status: DF.Data | None
 		cloudflare_verification: DF.Code | None
 		redirect_to_primary: DF.Check
+		restrict_to_target_route: DF.Check
+		target_route: DF.Data | None
 		retry_count: DF.Int
 		site: DF.Link
 		status: DF.Literal["Pending", "In Progress", "Active", "Broken"]
@@ -46,7 +51,15 @@ class SiteDomain(Document):
 		tls_certificate: DF.Link | None
 	# end: auto-generated types
 
-	dashboard_fields: ClassVar = ["domain", "status", "dns_type", "site", "redirect_to_primary"]
+	dashboard_fields: ClassVar = [
+		"domain",
+		"status",
+		"dns_type",
+		"site",
+		"redirect_to_primary",
+		"target_route",
+		"restrict_to_target_route",
+	]
 
 	@staticmethod
 	def get_list_query(query, filters=None, **list_args):
@@ -72,7 +85,9 @@ class SiteDomain(Document):
 			proxy_server = frappe.db.get_value("Server", server, "proxy_server")
 
 			agent = Agent(server=proxy_server, server_type="Proxy Server")
-			agent.add_domain_to_upstream(server=server, site=self.site, domain=self.domain)
+			agent.add_domain_to_upstream(
+				server=server, site=self.site, domain=self.domain, route=self.proxy_route
+			)
 			return
 
 		self.create_tls_certificate()
@@ -98,12 +113,38 @@ class SiteDomain(Document):
 
 		reconcile_custom_hostname(self)
 
+	@property
+	def proxy_route(self):
+		if self.target_route:
+			return {"target": self.target_route, "restrict": bool(cint(self.restrict_to_target_route))}
+		return None
+
+	def validate_route(self):
+		self.target_route = (self.target_route or "").strip()
+		if not self.target_route:
+			self.restrict_to_target_route = 1
+			return
+		if self.default or self.redirect_to_primary:
+			frappe.throw(_("A target route requires a custom domain without a primary redirect."))
+		if not re.fullmatch(
+			r"(?:/[A-Za-z0-9_~-][A-Za-z0-9_.~-]*)+", self.target_route
+		) or self.target_route.endswith(".html"):
+			frappe.throw(_("Enter a local path such as /dashboard/online/store without a query or fragment."))
+
 	def validate(self):
+		self.validate_route()
 		if self.has_value_changed("redirect_to_primary"):
 			if self.redirect_to_primary:
 				self.setup_redirect_in_proxy()
 			elif not self.is_new():
 				self.remove_redirect_in_proxy()
+
+	def on_update(self):
+		previous = self.get_doc_before_save()
+		if previous and previous.proxy_route != self.proxy_route:
+			if self.status != "Active":
+				frappe.throw(_("Only active domains can change their target route."))
+			self.proxy_agent().update_host_route(self)
 
 	@frappe.whitelist()
 	def create_dns_record(self):
@@ -161,25 +202,17 @@ class SiteDomain(Document):
 			self.status = "Broken"
 			self.save()
 
-	def create_agent_request(self):
+	def proxy_agent(self):
 		server = frappe.db.get_value("Site", self.site, "server")
-		is_standalone = frappe.db.get_value("Server", server, "is_standalone")
-		if is_standalone:
-			agent = Agent(server, server_type="Server")
-		else:
-			proxy_server = frappe.db.get_value("Server", server, "proxy_server")
-			agent = Agent(proxy_server, server_type="Proxy Server")
-		agent.new_host(self)
+		if frappe.db.get_value("Server", server, "is_standalone"):
+			return Agent(server, server_type="Server")
+		return Agent(frappe.db.get_value("Server", server, "proxy_server"), server_type="Proxy Server")
+
+	def create_agent_request(self):
+		self.proxy_agent().new_host(self)
 
 	def create_remove_host_agent_request(self):
-		server = frappe.db.get_value("Site", self.site, "server")
-		is_standalone = frappe.db.get_value("Server", server, "is_standalone")
-		if is_standalone:
-			agent = Agent(server, server_type="Server")
-		else:
-			proxy_server = frappe.db.get_value("Server", server, "proxy_server")
-			agent = Agent(proxy_server, server_type="Proxy Server")
-		agent.remove_host(self)
+		self.proxy_agent().remove_host(self)
 
 	def retry(self):
 		self.status = "Pending"

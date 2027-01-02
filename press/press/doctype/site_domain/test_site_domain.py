@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # Copyright (c) 2020, Frappe and Contributors
 # See license.txt
 
@@ -16,9 +15,7 @@ from press.press.doctype.site_domain.site_domain import SiteDomain
 from press.press.doctype.tls_certificate.tls_certificate import TLSCertificate
 
 
-def create_test_site_domain(
-	site: str, domain: str, status: str = "Active"
-) -> SiteDomain:
+def create_test_site_domain(site: str, domain: str, status: str = "Active") -> SiteDomain:
 	"""Create test Site Domain doc."""
 	with patch.object(TLSCertificate, "obtain_certificate"):
 		site_domain = frappe.get_doc(
@@ -46,6 +43,54 @@ class TestSiteDomain(unittest.TestCase):
 	def setUp(self):
 		self.site_subdomain = "testsubdomain"
 
+	def test_add_domain_includes_route_in_provisioning(self):
+		site = create_test_site(self.site_subdomain)
+		target = "/dashboard/online/8kg3ik8i3t"
+		with (
+			patch("press.press.doctype.site.site.check_dns", return_value={"matched": True, "type": "CNAME"}),
+			patch.object(TLSCertificate, "obtain_certificate"),
+		):
+			site.add_domain("shop.example.com", target)
+		domain = frappe.get_doc("Site Domain", "shop.example.com")
+		with patch.object(Agent, "create_agent_job") as create_job:
+			domain.create_agent_request()
+		payload = create_job.call_args.args[2]
+		self.assertEqual(payload["route"], {"target": target, "restrict": True})
+		self.assertEqual(payload["target"], site.name)
+
+	def test_target_route_on_custom_domain(self):
+		site = create_test_site(self.site_subdomain)
+		domain = create_test_site_domain(site.name, "shop.example.com")
+		with patch.object(Agent, "update_host_route") as update:
+			domain.target_route = "/dashboard/online/8kg3ik8i3t"
+			domain.save()
+			update.assert_called_once_with(domain)
+			domain.reload()
+			self.assertEqual(domain.proxy_route, {"target": domain.target_route, "restrict": True})
+			domain.restrict_to_target_route = 0
+			domain.save()
+			domain.reload()
+			self.assertFalse(domain.proxy_route["restrict"])
+			domain.target_route = ""
+			domain.save()
+			self.assertIsNone(domain.proxy_route)
+			self.assertEqual(update.call_count, 3)
+
+	def test_target_route_validation(self):
+		domain = frappe.new_doc("Site Domain")
+		domain.domain = "shop.example.com"
+		domain.site = "example.frappe.cloud"
+		for path in ("//other.com", "https://other.com", "/../app", "/foo/", "/bad;path", "/index.html"):
+			domain.target_route = path
+			with self.subTest(path=path), self.assertRaises(frappe.ValidationError):
+				domain.validate_route()
+		domain.target_route = "/menu"
+		domain.redirect_to_primary = 1
+		self.assertRaises(frappe.ValidationError, domain.validate_route)
+		domain.redirect_to_primary = 0
+		domain.domain = domain.site
+		self.assertRaises(frappe.ValidationError, domain.validate_route)
+
 	def test_set_host_name(self):
 		"""Test set_host_name() method of Site doctype sets host_name property."""
 		site = create_test_site(self.site_subdomain)
@@ -61,9 +106,7 @@ class TestSiteDomain(unittest.TestCase):
 		domain_name = frappe.mock("domain_name")
 
 		site_domain = create_test_site_domain(site.name, domain_name, "Pending")
-		self.assertRaises(
-			frappe.exceptions.LinkValidationError, site.set_host_name, site_domain.name
-		)
+		self.assertRaises(frappe.exceptions.LinkValidationError, site.set_host_name, site_domain.name)
 
 	def test_default_host_name_is_site_subdomain(self):
 		"""Ensure subdomain+domain is default primary host_name."""
@@ -73,9 +116,7 @@ class TestSiteDomain(unittest.TestCase):
 	def test_default_site_domain_cannot_be_deleted(self):
 		"""Ensure default site domain for a site cannot be deleted."""
 		site = create_test_site(self.site_subdomain)
-		default_domain = frappe.get_doc(
-			{"doctype": "Site Domain", "site": site.name, "name": site.name}
-		)
+		default_domain = frappe.get_doc({"doctype": "Site Domain", "site": site.name, "name": site.name})
 		site_domain2 = create_test_site_domain(site.name, "hellohello.com")
 		site.set_host_name(site_domain2.name)
 		self.assertRaises(Exception, site.remove_domain, default_domain.name)
@@ -94,9 +135,7 @@ class TestSiteDomain(unittest.TestCase):
 		site1 = create_test_site(self.site_subdomain)
 		site2 = create_test_site("testing-another")
 		site_domain = create_test_site_domain(site2.name, "hellohello.com")
-		self.assertRaises(
-			frappe.exceptions.LinkValidationError, site1.set_host_name, site_domain.name
-		)
+		self.assertRaises(frappe.exceptions.LinkValidationError, site1.set_host_name, site_domain.name)
 
 	def test_set_host_name_removes_redirect_of_domain(self):
 		"""Ensure set_host_name removes redirect of domain."""

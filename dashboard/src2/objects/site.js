@@ -425,7 +425,11 @@ export default {
 				condition: (site) => site.doc?.status !== 'Archived',
 				list: {
 					doctype: 'Site Domain',
-					fields: ['redirect_to_primary'],
+					fields: [
+						'redirect_to_primary',
+						'target_route',
+						'restrict_to_target_route',
+					],
 					filters: (site) => {
 						return { site: site.doc?.name };
 					},
@@ -511,6 +515,22 @@ export default {
 					rowActions({ row, listResource: domains, documentResource: site }) {
 						return [
 							{
+								label: 'Edit Domain Route',
+								condition: () =>
+									row.domain !== site.doc?.name &&
+									!row.redirect_to_primary &&
+									row.status === 'Active',
+								onClick() {
+									renderDialog(
+										h(AddDomainDialog, {
+											site: site.doc,
+											domain: row,
+											onDomainAdded: () => domains.reload(),
+										}),
+									);
+								},
+							},
+							{
 								label: 'Remove',
 								condition: () => row.domain !== site.doc?.name,
 								onClick() {
@@ -567,6 +587,7 @@ export default {
 								condition: () =>
 									!row.primary &&
 									!row.redirect_to_primary &&
+									!row.target_route &&
 									row.status === 'Active',
 								onClick() {
 									confirmDialog({
@@ -1425,9 +1446,7 @@ export default {
 								onClick() {
 									let ConfigureAutoUpdateDialog = defineAsyncComponent(
 										() =>
-											import(
-												'../components/site/ConfigureAutoUpdateDialog.vue'
-											),
+											import('../components/site/ConfigureAutoUpdateDialog.vue'),
 									);
 
 									renderDialog(

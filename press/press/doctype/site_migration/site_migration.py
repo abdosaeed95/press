@@ -261,6 +261,7 @@ class SiteMigration(Document):
 				server=self.destination_server,
 				site=site_domain.site,
 				domain=site_domain.domain,
+				route=site_domain.proxy_route,
 			)
 
 		return agent.new_host(site_domain)
@@ -611,7 +612,10 @@ class SiteMigration(Document):
 		site_domain: SiteDomain = frappe.get_doc("Site Domain", domain)
 
 		return agent.add_domain_to_upstream(
-			server=self.destination_server, site=site_domain.site, domain=domain
+			server=self.destination_server,
+			site=site_domain.site,
+			domain=domain,
+			route=site_domain.proxy_route,
 		)
 
 	def remove_site_from_source_proxy(self):

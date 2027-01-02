@@ -583,6 +583,7 @@ class Agent:
 		data = {
 			"name": domain.domain,
 			"target": domain.site,
+			"route": domain.proxy_route,
 			"certificate": {
 				"privkey.pem": certificate.private_key,
 				"fullchain.pem": certificate.full_chain,
@@ -592,6 +593,15 @@ class Agent:
 		return self.create_agent_job(
 			"Add Host to Proxy", "proxy/hosts", data, host=domain.domain, site=domain.site
 		)
+
+	def update_host_route(self, domain):
+		path = f"proxy/hosts/{domain.domain}/route"
+		if self.get_similar_in_execution_job("Update Host Route", path, host=domain.domain):
+			frappe.throw(frappe._("A route update is already in progress. Try again shortly."))
+		data = {"route": domain.proxy_route}
+		if self.server_type == "Server":
+			data["bench"] = frappe.db.get_value("Site", domain.site, "bench")
+		return self.create_agent_job("Update Host Route", path, data, host=domain.domain, site=domain.site)
 
 	def setup_wildcard_hosts(self, wildcards):
 		return self.create_agent_job("Add Wildcard Hosts to Proxy", "proxy/wildcards", wildcards)
@@ -644,10 +654,10 @@ class Agent:
 			upstream=server,
 		)
 
-	def add_domain_to_upstream(self, server, site=None, domain=None):
+	def add_domain_to_upstream(self, server, site=None, domain=None, route=None):
 		_server = frappe.get_doc("Server", server)
 		ip = _server.ip if _server.is_self_hosted else _server.private_ip
-		data = {"domain": domain}
+		data = {"domain": domain, "route": route}
 		return self.create_agent_job(
 			"Add Domain to Upstream",
 			f"proxy/upstreams/{ip}/domains",
