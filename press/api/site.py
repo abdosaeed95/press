@@ -155,43 +155,8 @@ def _new(site, server: str | None = None, ignore_plan_validation: bool = False):
 
 	cluster = site.get("cluster") or frappe.db.get_single_value("Press Settings", "cluster")
 
-	proxy_servers = frappe.get_all("Proxy Server Domain", {"domain": domain}, pluck="parent")
-	proxy_servers = frappe.get_all(
-		"Proxy Server",
-		{"status": "Active", "name": ("in", proxy_servers)},
-		pluck="name",
-	)
-	proxy_servers = tuple(proxy_servers) if len(proxy_servers) > 1 else f"('{proxy_servers[0]}')"
-
-	query_sub_str = ""
-	if server:
-		query_sub_str = f"AND server.name = '{server}'"
-
-	bench = frappe.db.sql(
-		f"""
-	SELECT
-		bench.name, bench.server, bench.cluster = '{cluster}' as in_primary_cluster
-	FROM
-		tabBench bench
-	LEFT JOIN
-		tabServer server
-	ON
-		bench.server = server.name
-	WHERE
-		server.proxy_server in {proxy_servers} AND
-		bench.status = "Active" AND
-		bench.group = '{site["group"]}'
-		{query_sub_str}
-	ORDER BY
-		in_primary_cluster DESC, server.use_for_new_sites DESC, bench.creation DESC
-	LIMIT 1
-	""",
-		as_dict=True,
-	)[0]
 	plan = site["plan"]
 	app_plans = site.get("selected_app_plans")
-	if not ignore_plan_validation:
-		validate_plan(bench.server, plan)
 
 	site = frappe.get_doc(
 		{
@@ -213,6 +178,10 @@ def _new(site, server: str | None = None, ignore_plan_validation: bool = False):
 			"skip_failing_patches": site.get("skip_failing_patches", False),
 		},
 	)
+
+	site.set_latest_bench()
+	if not ignore_plan_validation:
+		validate_plan(site.server, plan)
 
 	if app_plans and len(app_plans) > 0:
 		subscription_docs = get_app_subscriptions(app_plans, team.name)
