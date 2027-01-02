@@ -526,7 +526,7 @@ export default {
 											site: site.doc,
 											domain: row,
 											onDomainAdded: () => domains.reload(),
-										})
+										}),
 									);
 								},
 							},
@@ -1446,9 +1446,7 @@ export default {
 								onClick() {
 									let ConfigureAutoUpdateDialog = defineAsyncComponent(
 										() =>
-											import(
-												'../components/site/ConfigureAutoUpdateDialog.vue'
-											),
+											import('../components/site/ConfigureAutoUpdateDialog.vue'),
 									);
 
 									renderDialog(

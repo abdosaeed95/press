@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import AddDomainDialog from './AddDomainDialog.vue';
 
 describe('Custom domain routing', () => {
-	it('defaults new and unconfigured domains to restricted navigation', () => {
+	it('restricts domains by default', () => {
 		for (const domain of [undefined, { domain: 'shop.example.com' }]) {
 			const form = AddDomainDialog.data.call({ domain });
 			expect(form.targetRoute).toBe('');
@@ -20,7 +20,7 @@ describe('Custom domain routing', () => {
 		expect(form.targetRoute).toBe(domain.target_route);
 		expect(form.restrictToTargetRoute).toBe(false);
 		expect(AddDomainDialog.resources.addDomain.call({ domain }).url).toBe(
-			'press.api.site.update_domain_route'
+			'press.api.site.update_domain_route',
 		);
 	});
 });

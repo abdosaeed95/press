@@ -41,8 +41,7 @@
 				<div v-if="dnsResult && !dnsResult.matched" class="space-y-2">
 					<p class="text-base">
 						Received following DNS query responses for
-						<span class="font-semibold text-gray-700">{{ newDomain }}</span
-						>.
+						<span class="font-semibold text-gray-700">{{ newDomain }}</span>.
 					</p>
 					<div
 						v-if="newDomain && dnsResult.CNAME && !dnsResult.CNAME.matched"
