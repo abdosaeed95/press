@@ -22,6 +22,14 @@
   async: 7200
   poll: 5
 
+- name: Configure one MariaDB replication worker per available CPU
+  copy:
+    dest: /etc/mysql/conf.d/99-replica-parallel.cnf
+    mode: '0644'
+    content: |
+      [mysqld]
+      slave_parallel_threads={{ ansible_facts['processor_nproc'] }}
+
 - name: Stop MariaDB Service
   service:
     name: mysql
