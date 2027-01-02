@@ -2565,7 +2565,7 @@ class Site(Document, TagHelpers):
 		return config
 
 	def set_latest_bench(self):
-		from pypika.terms import PseudoColumn
+		from press.press.doctype.site.placement import select_bench
 
 		if not (self.domain and self.cluster and self.group):
 			frappe.throw("domain, cluster and group are required to create site")
@@ -2596,29 +2596,7 @@ class Site(Document, TagHelpers):
 				},
 			)
 
-		Bench = frappe.qb.DocType("Bench")
-		Server = frappe.qb.DocType("Server")
-
-		bench_query = (
-			frappe.qb.from_(Bench)
-			.select(
-				Bench.name,
-				Bench.server,
-				Bench.group,
-				PseudoColumn(f"`tabBench`.`cluster` = '{self.cluster}' `in_primary_cluster`"),
-			)
-			.left_join(Server)
-			.on(Bench.server == Server.name)
-			.where(Server.proxy_server.isin(proxy_servers))
-			.where(Bench.status == "Active")
-			.orderby(PseudoColumn("in_primary_cluster"), order=frappe.qb.desc)
-			.orderby(Server.use_for_new_sites, order=frappe.qb.desc)
-			.orderby(Bench.creation, order=frappe.qb.desc)
-			.limit(1)
-		)
-		if release_group_names:
-			bench_query = bench_query.where(Bench.group.isin(release_group_names))
-		else:
+		if not release_group_names:
 			restricted_release_group_names = frappe.db.get_all(
 				"Site Plan Release Group",
 				pluck="release_group",
@@ -2626,19 +2604,14 @@ class Site(Document, TagHelpers):
 			)
 			if self.group in restricted_release_group_names:
 				frappe.throw(f"Site can't be deployed on this release group {self.group} due to restrictions")
-			bench_query = bench_query.where(Bench.group == self.group)
-		if self.server:
-			bench_query = bench_query.where(Server.name == self.server)
+			release_group_names = [self.group]
 
-		result = bench_query.run(as_dict=True)
-		if len(result) == 0:
-			frappe.throw("No bench available to deploy this site")
-			return
-
-		self.bench = result[0].name
-		self.server = result[0].server
-		if release_group_names:
-			self.group = result[0].group
+		bench = select_bench(
+			proxy_servers, release_group_names, preferred_cluster=self.cluster, server=self.server
+		)
+		self.bench = bench.name
+		self.server = bench.server
+		self.group = bench.group
 
 	def _create_initial_site_plan_change(self, plan):
 		frappe.get_doc(

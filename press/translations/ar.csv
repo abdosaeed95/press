@@ -6,3 +6,4 @@ Pilot Server,خادم التشغيل التجريبي
 Leave empty to include all eligible application servers.,اتركه فارغًا لتضمين جميع خوادم التطبيقات المؤهلة.
 Shared Shell VM Status,حالة الآلة الافتراضية المشتركة للأوامر
 Ready,جاهزة
+No bench available to deploy this site,لا توجد بيئة تشغيل متاحة لنشر هذا الموقع

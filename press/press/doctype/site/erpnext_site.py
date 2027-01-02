@@ -6,6 +6,7 @@ import frappe
 
 from press.press.doctype.account_request.account_request import AccountRequest
 from press.press.doctype.erpnext_consultant.erpnext_consultant import ERPNextConsultant
+from press.press.doctype.site.placement import select_bench
 from press.press.doctype.site.site import Site
 
 
@@ -24,9 +25,7 @@ class ERPNextSite(Site):
 					"team": "Administrator",
 					"account_request": account_request.name,
 					"subscription_plan": get_erpnext_plan(),
-					"erpnext_consultant": ERPNextConsultant.get_one_for_country(
-						account_request.country
-					),
+					"erpnext_consultant": ERPNextConsultant.get_one_for_country(account_request.country),
 					"trial_end_date": frappe.utils.add_days(None, 14),
 				}
 			)
@@ -38,9 +37,7 @@ class ERPNextSite(Site):
 		self.trial_end_date = frappe.utils.add_days(None, 14)
 		plan = get_erpnext_plan()
 		self._update_configuration(self.get_plan_config(plan), save=False)
-		self.erpnext_consultant = ERPNextConsultant.get_one_for_country(
-			account_request.country
-		)
+		self.erpnext_consultant = ERPNextConsultant.get_one_for_country(account_request.country)
 		self.save(ignore_permissions=True)
 		self.create_subscription(plan)
 
@@ -65,22 +62,7 @@ def get_erpnext_bench():
 		pluck="name",
 	)
 	release_group = get_erpnext_group()
-	query = """
-		SELECT
-			bench.name
-		FROM
-			tabBench bench
-		LEFT JOIN
-			tabServer server
-		ON
-			bench.server = server.name
-		WHERE
-			server.proxy_server in %s AND bench.status = "Active" AND bench.group = %s
-		ORDER BY
-			server.use_for_new_sites DESC, bench.creation DESC
-		LIMIT 1
-	"""
-	return frappe.db.sql(query, [proxy_servers, release_group], as_dict=True)[0].name
+	return select_bench(proxy_servers, [release_group]).name
 
 
 def get_erpnext_domain():
