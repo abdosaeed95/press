@@ -2,23 +2,24 @@
 	<Dialog
 		v-model="showDialog"
 		:modelValue="true"
-		:options="{ title: 'Add Domain' }"
+		:options="{ title: domain ? 'Edit Domain Route' : 'Add Domain' }"
 	>
 		<template v-slot:body-content>
 			<div class="space-y-4">
-				<p class="text-p-base">
+				<p v-if="!domain" class="text-p-base">
 					To add a custom domain, you must already own it. If you don't have
 					one, buy it and come back here.
 				</p>
 				<FormControl
 					placeholder="www.example.com"
 					v-model="newDomain"
-					:readonly="dnsVerified"
+					:readonly="Boolean(domain || dnsVerified)"
+					aria-label="Domain"
 					autocomplete="off"
 				/>
 
 				<div
-					v-if="newDomain && !dnsVerified"
+					v-if="!domain && newDomain && !dnsVerified"
 					class="prose prose-sm space-y-2 prose-strong:text-gray-800"
 				>
 					<p>Create one of the following DNS records:</p>
@@ -29,7 +30,7 @@
 							to
 							<strong>{{ site.name }}</strong>
 						</li>
-						<li>
+						<li v-if="site.inbound_ip">
 							<strong>A</strong> record from
 							<strong>{{ newDomain }}</strong>
 							to
@@ -92,6 +93,21 @@
 					/>
 					DNS records successfully verified. Click on Add Domain.
 				</p>
+				<FormControl
+					label="Target Route"
+					placeholder="/dashboard/online/store"
+					v-model="targetRoute"
+					autocomplete="off"
+				/>
+				<FormControl
+					type="checkbox"
+					label="Restrict to Target Route"
+					v-model="restrictToTargetRoute"
+					:disabled="!targetRoute.trim()"
+				/>
+				<p class="text-p-sm text-gray-600">
+					{{ routeHelp }}
+				</p>
 				<ErrorMessage :message="$resources.checkDNS.error" />
 				<ErrorMessage :message="$resources.addDomain.error" />
 				<ErrorMessage :message="$resources.retryAddDomain.error" />
@@ -100,32 +116,34 @@
 
 		<template #actions>
 			<Button
-				v-if="!dnsVerified"
+				v-if="!domain && !dnsVerified"
 				class="mt-2 w-full"
 				variant="solid"
 				:loading="$resources.checkDNS.loading"
 				@click="
 					$resources.checkDNS.submit({
 						name: site.name,
-						domain: newDomain
+						domain: newDomain,
 					})
 				"
 			>
 				Verify DNS
 			</Button>
 			<Button
-				v-if="dnsVerified"
+				v-if="domain || dnsVerified"
 				class="mt-2 w-full"
 				variant="solid"
 				:loading="$resources.addDomain.loading"
 				@click="
 					$resources.addDomain.submit({
 						name: site.name,
-						domain: newDomain
+						domain: newDomain,
+						target_route: targetRoute.trim(),
+						restrict_to_target_route: restrictToTargetRoute ? 1 : 0,
 					})
 				"
 			>
-				Add Domain
+				{{ domain ? 'Save Changes' : 'Add Domain' }}
 			</Button>
 		</template>
 	</Dialog>
@@ -136,16 +154,21 @@ import { DashboardError } from '../utils/error';
 export default {
 	name: 'AddDomainDialog',
 	props: {
+		domain: Object,
 		site: {
 			type: Object,
-			required: true
-		}
+			required: true,
+		},
 	},
 	emits: ['domainAdded'],
 	data() {
 		return {
 			showDialog: true,
-			newDomain: null
+			newDomain: this.domain?.domain ?? '',
+			targetRoute: this.domain?.target_route ?? '',
+			restrictToTargetRoute: this.domain?.target_route
+				? Boolean(Number(this.domain.restrict_to_target_route))
+				: true,
 		};
 	},
 	resources: {
@@ -153,31 +176,42 @@ export default {
 			url: 'press.api.site.check_dns',
 			validate() {
 				if (!this.newDomain) throw new DashboardError('Domain cannot be empty');
-			}
+			},
 		},
-		addDomain: {
-			url: 'press.api.site.add_domain',
-			onSuccess() {
-				this.$resources.checkDNS.reset();
-				this.$emit('domainAdded');
-				this.showDialog = false;
-			}
+		addDomain() {
+			return {
+				url: this.domain
+					? 'press.api.site.update_domain_route'
+					: 'press.api.site.add_domain',
+				onSuccess() {
+					this.$resources.checkDNS.reset();
+					this.$emit('domainAdded');
+					this.showDialog = false;
+				},
+			};
 		},
 		retryAddDomain: {
 			url: 'press.api.site.retry_add_domain',
 			onSuccess() {
 				this.$emit('domainAdded');
 				// this.$resources.domains.fetch();
-			}
-		}
+			},
+		},
 	},
 	computed: {
+		routeHelp() {
+			if (!this.targetRoute.trim())
+				return 'Leave the route empty to use the site as usual.';
+			return this.restrictToTargetRoute
+				? 'Redirect other pages to this route. APIs and site permissions stay unchanged.'
+				: 'Only the domain root redirects. Other pages remain available.';
+		},
 		dnsVerified() {
 			return this.dnsResult?.matched;
 		},
 		dnsResult() {
 			return this.$resources.checkDNS.data;
-		}
-	}
+		},
+	},
 };
 </script>

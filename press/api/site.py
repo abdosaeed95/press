@@ -1765,8 +1765,19 @@ def domain_exists(domain):
 
 @frappe.whitelist()
 @protected("Site")
-def add_domain(name, domain):
-	frappe.get_doc("Site", name).add_domain(domain)
+def add_domain(name, domain, target_route="", restrict_to_target_route=1):
+	frappe.get_doc("Site", name).add_domain(domain, target_route, restrict_to_target_route)
+
+
+@frappe.whitelist(methods=["POST"])
+@protected("Site")
+def update_domain_route(name: str, domain: str, target_route: str = "", restrict_to_target_route: int = 1):
+	doc = frappe.get_doc("Site Domain", domain, for_update=True)
+	if doc.site != name or doc.default:
+		frappe.throw(frappe._("Not Permitted"), frappe.PermissionError)
+	doc.target_route = target_route
+	doc.restrict_to_target_route = restrict_to_target_route
+	doc.save()
 
 
 @frappe.whitelist()

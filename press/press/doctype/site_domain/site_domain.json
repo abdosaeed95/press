@@ -15,6 +15,8 @@
   "tls_certificate",
   "retry_count",
   "redirect_to_primary",
+  "target_route",
+  "restrict_to_target_route",
   "dns_section",
   "dns_type",
   "dns_response",
@@ -92,6 +94,19 @@
    "label": "Redirect To Primary"
   },
   {
+   "fieldname": "target_route",
+   "fieldtype": "Data",
+   "label": "Target Route",
+   "depends_on": "eval:doc.domain != doc.site && !doc.redirect_to_primary"
+  },
+  {
+   "default": "1",
+   "depends_on": "target_route",
+   "fieldname": "restrict_to_target_route",
+   "fieldtype": "Check",
+   "label": "Restrict to Target Route"
+  },
+  {
    "fetch_from": "site.team",
    "fieldname": "team",
    "fieldtype": "Link",
@@ -167,7 +182,7 @@
   }
  ],
  "links": [],
- "modified": "2025-03-18 10:09:23.846340",
+ "modified": "2027-01-02 16:04:00.000000",
  "modified_by": "Administrator",
  "module": "Press",
  "name": "Site Domain",

@@ -586,13 +586,16 @@
   "docstatus": 0,
   "doctype": "Agent Job Type",
   "max_retry_count": 6,
-  "modified": "2025-05-22 18:31:51.223187",
+  "modified": "2027-01-02 16:04:00.000000",
   "name": "Remove Host from Proxy",
   "request_method": "DELETE",
   "request_path": "/proxy/hosts/{host}",
   "steps": [
    {
     "step_name": "Remove Host from Proxy"
+   },
+   {
+    "step_name": "Reload NGINX"
    }
   ]
  },
@@ -623,6 +626,24 @@
   "steps": [
    {
     "step_name": "Fetch Sites Info"
+   }
+  ]
+ },
+ {
+  "disabled_auto_retry": 0,
+  "docstatus": 0,
+  "doctype": "Agent Job Type",
+  "max_retry_count": 6,
+  "modified": "2027-01-02 16:04:00.000000",
+  "name": "Update Host Route",
+  "request_method": "POST",
+  "request_path": "/proxy/hosts/{host}/route",
+  "steps": [
+   {
+    "step_name": "Update Host Route"
+   },
+   {
+    "step_name": "Reload NGINX"
    }
   ]
  },

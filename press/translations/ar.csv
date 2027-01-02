@@ -7,3 +7,13 @@ Leave empty to include all eligible application servers.,اتركه فارغًا
 Shared Shell VM Status,حالة الآلة الافتراضية المشتركة للأوامر
 Ready,جاهزة
 No bench available to deploy this site,لا توجد بيئة تشغيل متاحة لنشر هذا الموقع
+Target Route,المسار المستهدف
+Restrict to Target Route,تقييد التصفح بالمسار المستهدف
+Edit Domain Route,تعديل مسار النطاق
+Leave the route empty to use the site as usual.,اترك المسار فارغًا لاستخدام الموقع كالمعتاد.
+Redirect other pages to this route. APIs and site permissions stay unchanged.,أعد توجيه الصفحات الأخرى إلى هذا المسار. تظل واجهات البرمجة وصلاحيات الموقع كما هي.
+Only the domain root redirects. Other pages remain available.,تُعاد توجيه الصفحة الرئيسية للنطاق فقط. تظل الصفحات الأخرى متاحة.
+A target route requires a custom domain without a primary redirect.,يتطلب المسار المستهدف نطاقًا مخصصًا دون إعادة توجيه إلى النطاق الأساسي.
+Enter a local path such as /dashboard/online/store without a query or fragment.,أدخل مسارًا محليًا مثل /dashboard/online/store دون معلمات استعلام أو جزء رابط.
+Only active domains can change their target route.,يمكن تغيير المسار المستهدف للنطاقات النشطة فقط.
+A route update is already in progress. Try again shortly.,يجري تحديث المسار بالفعل. حاول مرة أخرى بعد قليل.

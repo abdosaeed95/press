@@ -1407,7 +1407,7 @@ class Site(Document, TagHelpers):
 
 	@dashboard_whitelist()
 	@site_action(["Active"])
-	def add_domain(self, domain):
+	def add_domain(self, domain, target_route="", restrict_to_target_route=1):
 		domain = domain.lower().strip(".")
 		response = check_dns(self.name, domain)
 		if response["matched"]:
@@ -1421,6 +1421,8 @@ class Site(Document, TagHelpers):
 					"status": "Pending",
 					"site": self.name,
 					"domain": domain,
+					"target_route": target_route,
+					"restrict_to_target_route": restrict_to_target_route,
 					"dns_type": response["type"],
 					"dns_response": json.dumps(response, indent=4, default=str),
 				}
